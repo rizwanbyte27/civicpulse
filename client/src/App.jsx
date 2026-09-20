@@ -1,4 +1,5 @@
 import CivicMap from "./components/CivicMap";
+import Landing from "./pages/Landing";
 import { useEffect, useState } from "react";
 import axios from "axios";
 
@@ -7,20 +8,33 @@ const API = "http://localhost:5000/api";
 function App() {
   const path = window.location.pathname;
 
+  // Landing page
+  if (path === "/") {
+    return <Landing />;
+  }
+
+  // Admin dashboard
   if (path === "/admin") {
     return <AdminDashboard />;
   }
 
+  // Citizen dashboard
   if (path === "/citizen") {
     return <CitizenDashboard />;
   }
 
-  return (
-  <>
-    <CivicMap />
-    <OfficerDashboard />
-  </>
-);
+  // Officer dashboard + existing map
+  if (path === "/officer") {
+    return (
+      <>
+        <CivicMap />
+        <OfficerDashboard />
+      </>
+    );
+  }
+
+  // Unknown routes return to the landing page
+  return <Landing />;
 }
 
 /* =========================================================
@@ -845,7 +859,7 @@ function CitizenDashboard() {
         <div style={styles.navigationBox}>
           <span>Other Views:</span>
           <div style={styles.navigationActions}>
-            <button onClick={() => { window.location.href = "/"; }} style={styles.linkButton}>Officer →</button>
+            <button onClick={() => { window.location.href = "/officer"; }} style={styles.linkButton}>Officer →</button>
             <button onClick={() => { window.location.href = "/admin"; }} style={styles.linkButton}>Admin →</button>
           </div>
         </div>
@@ -1094,7 +1108,7 @@ function AdminDashboard() {
         <div style={styles.navigationBox}>
           <span>Continue the workflow:</span>
           <div style={styles.navigationActions}>
-            <button onClick={() => { window.location.href = "/"; }} style={styles.linkButton}>
+            <button onClick={() => { window.location.href = "/officer"; }} style={styles.linkButton}>
               Officer Dashboard →
             </button>
             <button onClick={() => { window.location.href = "/citizen"; }} style={styles.linkButton}>
