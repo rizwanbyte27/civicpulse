@@ -1,7 +1,35 @@
 import CivicMap from "./components/CivicMap";
 import Landing from "./pages/Landing";
+import "./OfficerDashboard.css";
+import "./CitizenDashboard.css";
 import { useEffect, useState } from "react";
 import axios from "axios";
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardList,
+  Clock3,
+  MapPin,
+  Navigation,
+  Play,
+  RefreshCw,
+  LogOut,
+  ShieldCheck,
+  Map,
+  Route,
+  LayoutDashboard,
+  Home,
+  FileText,
+  Activity,
+  Camera,
+  LocateFixed,
+  Upload,
+  Send,
+  Image as ImageIcon,
+  Check,
+} from "lucide-react";
 
 const API = "http://localhost:5000/api";
 
@@ -23,14 +51,10 @@ function App() {
     return <CitizenDashboard />;
   }
 
-  // Officer dashboard + existing map
+  // Officer dashboard
+  // The existing CivicMap remains available separately and is not removed.
   if (path === "/officer") {
-    return (
-      <>
-        <CivicMap />
-        <OfficerDashboard />
-      </>
-    );
+    return <OfficerDashboard />;
   }
 
   // Unknown routes return to the landing page
@@ -44,9 +68,12 @@ function App() {
 function OfficerDashboard() {
   const [issues, setIssues] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [selectedIssue, setSelectedIssue] = useState(null);
   const [startingWork, setStartingWork] = useState(false);
   const [submittingResolution, setSubmittingResolution] = useState(false);
+  const [queueFilter, setQueueFilter] = useState("ALL");
+  const [searchTerm, setSearchTerm] = useState("");
 
   const officerId = "513c1a44-b96a-4943-8e32-a13dca5c0efb";
 
@@ -57,10 +84,15 @@ function OfficerDashboard() {
   const fetchIssues = async () => {
     try {
       setLoading(true);
+      setError("");
       const response = await axios.get(`${API}/issues/officer/${officerId}`);
       setIssues(response.data.issues || []);
-    } catch (error) {
-      console.error("Failed to fetch issues:", error);
+    } catch (requestError) {
+      console.error("Failed to fetch issues:", requestError);
+      setError(
+        requestError.response?.data?.message ||
+          "We couldn't load your assigned issues. Please try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -84,9 +116,9 @@ function OfficerDashboard() {
           )
         );
       }
-    } catch (error) {
-      console.error("Failed to start work:", error);
-      alert(error.response?.data?.message || "Failed to start work");
+    } catch (requestError) {
+      console.error("Failed to start work:", requestError);
+      alert(requestError.response?.data?.message || "Failed to start work");
     } finally {
       setStartingWork(false);
     }
@@ -127,26 +159,26 @@ function OfficerDashboard() {
                 `Resolution submitted successfully.\n\nDistance from reported location: ${response.data.distance_meters} m`
               );
             }
-          } catch (error) {
-            console.error("Failed to submit resolution:", error);
+          } catch (requestError) {
+            console.error("Failed to submit resolution:", requestError);
             alert(
-              error.response?.data?.message ||
+              requestError.response?.data?.message ||
                 "Failed to submit resolution"
             );
           } finally {
             setSubmittingResolution(false);
           }
         },
-        (error) => {
-          console.error("Geolocation error:", error);
+        (geoError) => {
+          console.error("Geolocation error:", geoError);
           let message = "Unable to get your current location.";
 
-          if (error.code === 1) {
+          if (geoError.code === 1) {
             message =
               "Location permission was denied. Please allow location access and try again.";
-          } else if (error.code === 2) {
+          } else if (geoError.code === 2) {
             message = "Your current location could not be determined.";
-          } else if (error.code === 3) {
+          } else if (geoError.code === 3) {
             message = "Location request timed out. Please try again.";
           }
 
@@ -159,8 +191,8 @@ function OfficerDashboard() {
           maximumAge: 0,
         }
       );
-    } catch (error) {
-      console.error("Unexpected resolution error:", error);
+    } catch (requestError) {
+      console.error("Unexpected resolution error:", requestError);
       setSubmittingResolution(false);
     }
   };
@@ -174,339 +206,879 @@ function OfficerDashboard() {
     closed: issues.filter((issue) => issue.status === "CLOSED").length,
   };
 
-  const statusLabel = (status) =>
-    status.replaceAll("_", " ").toLowerCase();
+  const statusMeta = {
+    ASSIGNED: { label: "Assigned", tone: "blue" },
+    IN_PROGRESS: { label: "In progress", tone: "amber" },
+    RESOLUTION_SUBMITTED: { label: "Awaiting verification", tone: "orange" },
+    LOCATION_VERIFIED: { label: "Location verified", tone: "green" },
+    CITIZEN_CONFIRMED: { label: "Citizen confirmed", tone: "green" },
+    CLOSED: { label: "Closed", tone: "green" },
+  };
 
-  return (
-    <div style={styles.app}>
-      <header style={styles.header}>
-        <div>
-          <div style={styles.brandRow}>
-            <div style={styles.brandMark}>CP</div>
-            <div>
-              <h1 style={styles.title}>CivicPulse</h1>
-              <p style={styles.subtitle}>Field Operations · Officer Dashboard</p>
+  const getStatus = (status = "") =>
+    statusMeta[status] || {
+      label: status.replaceAll("_", " ").toLowerCase(),
+      tone: "slate",
+    };
+
+  const workflow = [
+    { key: "ASSIGNED", label: "Assigned" },
+    { key: "IN_PROGRESS", label: "Work" },
+    { key: "RESOLUTION_SUBMITTED", label: "Resolve" },
+    { key: "LOCATION_VERIFIED", label: "Verify" },
+    { key: "CITIZEN_CONFIRMED", label: "Confirm" },
+    { key: "CLOSED", label: "Close" },
+  ];
+
+  const getWorkflowIndex = (status) =>
+    workflow.findIndex((step) => step.key === status);
+
+  const formatDate = (value) => {
+    if (!value) return "Not available";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Not available";
+    return date.toLocaleString([], {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+  const visibleIssues = issues.filter((issue) => {
+    const matchesFilter = queueFilter === "ALL" || issue.status === queueFilter;
+    const query = searchTerm.trim().toLowerCase();
+    if (!query) return matchesFilter;
+    const searchable = [
+      issue.issue_code,
+      issue.category,
+      issue.description,
+      issue.ward,
+      issue.status,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return matchesFilter && searchable.includes(query);
+  });
+
+  const openCase = (issue) => {
+    setSelectedIssue(issue);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // Authentication is owned by the auth flow. This UI action returns to
+  // the public landing page until the auth sign-out callback is connected.
+  const handleLogout = () => {
+    window.location.href = "/";
+  };
+
+  if (selectedIssue) {
+    const selectedStatus = getStatus(selectedIssue.status);
+    const currentIndex = getWorkflowIndex(selectedIssue.status);
+    const progress = Math.max(0, currentIndex + 1) / workflow.length * 100;
+
+    return (
+      <div className="officer-dashboard officer-dashboard-case">
+        <aside className="officer-sidebar">
+          <button
+            className="officer-sidebar-brand"
+            onClick={() => setSelectedIssue(null)}
+          >
+            <span className="officer-brand-mark">CP</span>
+            <span>
+              <strong>Civic<span>Pulse</span></strong>
+              <small>Field Operations</small>
+            </span>
+          </button>
+
+          <div className="officer-sidebar-label">WORKSPACE</div>
+          <nav className="officer-sidebar-nav">
+            <button className="is-active" onClick={() => setSelectedIssue(null)}>
+              <ClipboardList size={18} />
+              <span>Case queue</span>
+            </button>
+            <button onClick={() => setSelectedIssue(null)}>
+              <Navigation size={18} />
+              <span>Field operations</span>
+            </button>
+          </nav>
+
+          <div className="officer-sidebar-bottom">
+            <div className="officer-sidebar-online">
+              <span className="online-dot" />
+              <div>
+                <strong>Officer online</strong>
+                <span>Ready for field work</span>
+              </div>
+            </div>
+            <div className="officer-sidebar-user">
+              <div className="officer-avatar">DE</div>
+              <div>
+                <strong>Demo Electrical Officer</strong>
+                <span>Electrical Department</span>
+              </div>
             </div>
           </div>
-        </div>
+        </aside>
 
-        <div style={styles.officer}>
-          <div style={styles.avatar}>DE</div>
-          <div>
-            <strong>Demo Electrical Officer</strong>
-            <p style={styles.small}>Electrical Department</p>
-          </div>
-        </div>
-      </header>
+        <main className="officer-content">
+          <header className="officer-topbar">
+            <div>
+              <span className="officer-topbar-kicker">FIELD CASE</span>
+              <strong>{selectedIssue.issue_code}</strong>
+            </div>
+            <div className="officer-topbar-right">
+              <span className="officer-live-badge"><span /> Live operations</span>
+              <button className="officer-topbar-refresh" onClick={fetchIssues} disabled={loading}>
+                <RefreshCw size={16} className={loading ? "officer-spin" : ""} />
+              </button>
+            </div>
+          </header>
 
-      <main style={styles.main}>
-        {selectedIssue ? (
-          <div>
-            <button
-              onClick={() => setSelectedIssue(null)}
-              style={styles.backButton}
-            >
-              ← Back to assigned issues
+          <div className="officer-page-wrap">
+            <button className="officer-back-button" onClick={() => setSelectedIssue(null)}>
+              <ArrowLeft size={17} />
+              Back to case queue
             </button>
 
-            <div style={styles.detailsCard}>
-              <div style={styles.cardTop}>
-                <span style={styles.issueCode}>{selectedIssue.issue_code}</span>
-                <span style={styles.status}>{statusLabel(selectedIssue.status)}</span>
+            <section className="officer-case-hero">
+              <div className="officer-case-hero-main">
+                <div className="officer-case-kicker">
+                  <span className={`officer-status officer-status-${selectedStatus.tone}`}>{selectedStatus.label}</span>
+                  <span>{selectedIssue.category}</span>
+                </div>
+                <h1>{selectedIssue.description || selectedIssue.category}</h1>
+                <p>Case {selectedIssue.issue_code} · Assigned to Electrical Department</p>
               </div>
+              <span className={`officer-priority officer-priority-${String(selectedIssue.priority || "MEDIUM").toLowerCase()}`}>
+                {selectedIssue.priority || "MEDIUM"} priority
+              </span>
+            </section>
 
-              <div style={styles.detailHero}>
-                <div>
-                  <span style={styles.eyebrow}>ACTIVE FIELD CASE</span>
-                  <h2 style={styles.detailsTitle}>{selectedIssue.category}</h2>
-                  <p style={styles.description}>{selectedIssue.description}</p>
-                </div>
-                <div style={styles.detailHeroBadge}>
-                  <span>WARD</span>
-                  <strong>{selectedIssue.ward || "Not assigned"}</strong>
-                </div>
-              </div>
-
-              <div style={styles.detailsGrid}>
-                <div>
-                  <span style={styles.label}>Priority</span>
-                  <strong>{selectedIssue.priority || "MEDIUM"}</strong>
-                </div>
-                <div>
-                  <span style={styles.label}>Latitude</span>
-                  <strong>{selectedIssue.latitude}</strong>
-                </div>
-                <div>
-                  <span style={styles.label}>Longitude</span>
-                  <strong>{selectedIssue.longitude}</strong>
-                </div>
-                <div>
-                  <span style={styles.label}>SLA Deadline</span>
-                  <strong>
-                    {selectedIssue.sla_deadline
-                      ? new Date(selectedIssue.sla_deadline).toLocaleString()
-                      : "Not available"}
-                  </strong>
-                </div>
-              </div>
-
-              <div style={styles.detailLocation}>
-                <span style={styles.evidenceIcon}>⌖</span>
-                <div>
-                  <strong>Reported issue location</strong>
-                  <span style={styles.detailLocationText}>
-                    {selectedIssue.latitude}, {selectedIssue.longitude}
-                  </span>
-                </div>
-              </div>
-
-              <div style={styles.workflowPanel}>
-                <div style={styles.workflowHeader}>
-                  <div>
-                    <span style={styles.eyebrow}>TRACEABLE WORKFLOW</span>
-                    <h3 style={styles.workflowTitle}>Resolve with evidence</h3>
+            <div className="officer-case-grid">
+              <div className="officer-case-main-column">
+                <section className="officer-modern-panel">
+                  <div className="officer-panel-heading">
+                    <div>
+                      <span className="officer-section-eyebrow">CASE DETAILS</span>
+                      <h2>Field information</h2>
+                    </div>
+                    <span className="officer-case-code-pill">{selectedIssue.issue_code}</span>
                   </div>
-                  <span style={styles.workflowStep}>STEP {Math.max(1, ["ASSIGNED", "IN_PROGRESS", "RESOLUTION_SUBMITTED", "LOCATION_VERIFIED", "CITIZEN_CONFIRMED", "CLOSED"].indexOf(selectedIssue.status) + 1)} / 6</span>
-                </div>
-                <div style={styles.workflowMiniTrack}>
-                  {["Assigned", "Work", "Resolve", "Verify", "Confirm", "Close"].map((step, index) => {
-                    const order = [
-                      "ASSIGNED",
-                      "IN_PROGRESS",
-                      "RESOLUTION_SUBMITTED",
-                      "LOCATION_VERIFIED",
-                      "CITIZEN_CONFIRMED",
-                      "CLOSED",
-                    ];
-                    const current = order.indexOf(selectedIssue.status);
-                    const done = index <= current;
-                    return (
-                      <div key={step} style={styles.workflowMiniItem}>
-                        <div style={{
-                          ...styles.workflowDot,
-                          background: done ? "#2563eb" : "#e2e8f0",
-                          color: done ? "white" : "#94a3b8",
-                        }}>
-                          {done ? "✓" : index + 1}
+
+                  <div className="officer-field-grid">
+                    <div className="officer-field-card">
+                      <span>Ward</span>
+                      <strong>{selectedIssue.ward || "Not assigned"}</strong>
+                    </div>
+                    <div className="officer-field-card">
+                      <span>SLA deadline</span>
+                      <strong>{formatDate(selectedIssue.sla_deadline)}</strong>
+                    </div>
+                    <div className="officer-field-card officer-field-location">
+                      <span>Reported location</span>
+                      <strong><MapPin size={15} /> {selectedIssue.latitude}, {selectedIssue.longitude}</strong>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="officer-modern-panel">
+                  <div className="officer-panel-heading">
+                    <div>
+                      <span className="officer-section-eyebrow">TRACEABILITY</span>
+                      <h2>Resolution journey</h2>
+                    </div>
+                    <strong className="officer-progress-text">{Math.max(1, currentIndex + 1)} of {workflow.length}</strong>
+                  </div>
+
+                  <div className="officer-journey">
+                    {workflow.map((step, index) => {
+                      const complete = currentIndex >= index;
+                      const current = currentIndex === index;
+                      return (
+                        <div className={`officer-journey-step ${complete ? "is-complete" : ""} ${current ? "is-current" : ""}`} key={step.key}>
+                          <div className="officer-journey-node">{complete ? <CheckCircle2 size={15} /> : index + 1}</div>
+                          <div>
+                            <strong>{step.label}</strong>
+                            <span>{current ? "Current step" : complete ? "Completed" : "Pending"}</span>
+                          </div>
                         </div>
-                        <span style={{ color: done ? "#0f172a" : "#94a3b8" }}>{step}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {selectedIssue.status === "ASSIGNED" && (
+                  <section className="officer-command-card officer-command-start">
+                    <div className="officer-command-icon"><Play size={19} /></div>
+                    <div className="officer-command-copy">
+                      <span>READY FOR DISPATCH</span>
+                      <strong>Start field work for this case</strong>
+                      <p>Move the issue into the active workflow when you begin work on site.</p>
+                    </div>
+                    <button onClick={startWork} disabled={startingWork} className="officer-command-button">
+                      {startingWork ? "Starting..." : "Start Work"}
+                      {!startingWork && <ChevronRight size={17} />}
+                    </button>
+                  </section>
+                )}
+
+                {selectedIssue.status === "IN_PROGRESS" && (
+                  <section className="officer-command-card officer-command-gps">
+                    <div className="officer-command-icon"><Navigation size={19} /></div>
+                    <div className="officer-command-copy">
+                      <span>FIELD VERIFICATION REQUIRED</span>
+                      <strong>Submit a GPS-verified resolution</strong>
+                      <p>Your device location will be checked against the reported issue location.</p>
+                    </div>
+                    <button onClick={submitResolution} disabled={submittingResolution} className="officer-command-button officer-command-button-orange">
+                      {submittingResolution ? "Getting GPS..." : "Submit Resolution"}
+                      {!submittingResolution && <ChevronRight size={17} />}
+                    </button>
+                  </section>
+                )}
+
+                {selectedIssue.status === "RESOLUTION_SUBMITTED" && (
+                  <div className="officer-result-card officer-result-warning">
+                    <CheckCircle2 size={21} />
+                    <div><strong>Resolution submitted</strong><span>Your field evidence is waiting for location verification.</span></div>
+                  </div>
+                )}
+                {selectedIssue.status === "LOCATION_VERIFIED" && (
+                  <div className="officer-result-card officer-result-success">
+                    <ShieldCheck size={21} />
+                    <div><strong>Location verified</strong><span>The resolution location passed the configured verification check.</span></div>
+                  </div>
+                )}
+                {selectedIssue.status === "CITIZEN_CONFIRMED" && (
+                  <div className="officer-result-card officer-result-success">
+                    <CheckCircle2 size={21} />
+                    <div><strong>Citizen confirmed</strong><span>The citizen has confirmed the resolution.</span></div>
+                  </div>
+                )}
+                {selectedIssue.status === "CLOSED" && (
+                  <div className="officer-result-card officer-result-success">
+                    <CheckCircle2 size={21} />
+                    <div><strong>Issue closed</strong><span>This civic issue has completed the full resolution lifecycle.</span></div>
+                  </div>
+                )}
               </div>
 
-              {selectedIssue.status === "ASSIGNED" && (
-                <button
-                  onClick={startWork}
-                  disabled={startingWork}
-                  style={{
-                    ...styles.primaryLargeButton,
-                    opacity: startingWork ? 0.7 : 1,
-                    cursor: startingWork ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {startingWork ? "Starting Work..." : "Start Work →"}
-                </button>
-              )}
+              <aside className="officer-case-rail">
+                <section className="officer-rail-card officer-rail-progress">
+                  <span className="officer-section-eyebrow">CASE PROGRESS</span>
+                  <div className="officer-progress-number">{Math.max(1, currentIndex + 1)}<small>/06</small></div>
+                  <p>Current workflow position</p>
+                  <div className="officer-progress-track"><span style={{ width: `${progress}%` }} /></div>
+                  <strong>{Math.round(progress)}% complete</strong>
+                </section>
 
-              {selectedIssue.status === "IN_PROGRESS" && (
-                <button
-                  onClick={submitResolution}
-                  disabled={submittingResolution}
-                  style={{
-                    ...styles.primaryLargeButton,
-                    opacity: submittingResolution ? 0.7 : 1,
-                    cursor: submittingResolution ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {submittingResolution
-                    ? "Getting GPS location..."
-                    : "Submit GPS-Verified Resolution →"}
-                </button>
-              )}
-
-              {selectedIssue.status === "RESOLUTION_SUBMITTED" && (
-                <div style={styles.successBox}>
-                  <strong>✓ Resolution submitted</strong>
-                  <p>
-                    Your field evidence is now waiting for location verification.
-                  </p>
-                </div>
-              )}
-
-              {selectedIssue.status === "LOCATION_VERIFIED" && (
-                <div style={styles.successBox}>
-                  <strong>✓ Location verified</strong>
-                  <p>The resolution location has passed the configured verification check.</p>
-                </div>
-              )}
-
-              {selectedIssue.status === "CITIZEN_CONFIRMED" && (
-                <div style={styles.successBox}>
-                  <strong>✓ Citizen confirmed</strong>
-                  <p>The citizen has confirmed the resolution.</p>
-                </div>
-              )}
-
-              {selectedIssue.status === "CLOSED" && (
-                <div style={styles.successBox}>
-                  <strong>✓ Issue closed</strong>
-                  <p>This civic issue has completed the full resolution lifecycle.</p>
-                </div>
-              )}
+                <section className="officer-rail-card">
+                  <span className="officer-section-eyebrow">FIELD CHECK</span>
+                  <div className="officer-rail-item"><MapPin size={17} /><div><strong>GPS reference</strong><span>Required for resolution submission</span></div></div>
+                  <div className="officer-rail-item"><Clock3 size={17} /><div><strong>SLA tracking</strong><span>{formatDate(selectedIssue.sla_deadline)}</span></div></div>
+                </section>
+              </aside>
             </div>
           </div>
-        ) : (
-          <div>
-            <div style={styles.heroIntro}>
-              <div>
-                <span style={styles.eyebrow}>FIELD OPERATIONS</span>
-                <h2 style={styles.dashboardHeading}>Resolve civic issues with proof.</h2>
-                <p style={styles.heroCopy}>
-                  Every assigned case moves through a traceable workflow — from routing to GPS-verified resolution.
-                </p>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="officer-dashboard">
+      <aside className="officer-sidebar">
+        <button className="officer-sidebar-brand" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+          <span className="officer-brand-mark">CP</span>
+          <span>
+            <strong>Civic<span>Pulse</span></strong>
+            <small>Field Operations</small>
+          </span>
+        </button>
+
+        <div className="officer-sidebar-label">MAIN</div>
+        <nav className="officer-sidebar-nav">
+          <button className="is-active" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+            <LayoutDashboard size={18} /><span>Dashboard</span>
+          </button>
+          <button onClick={() => document.getElementById("officer-queue")?.scrollIntoView({ behavior: "smooth" })}>
+            <ClipboardList size={18} /><span>Assigned Cases</span><b>{issues.length}</b>
+          </button>
+          <button onClick={() => { setQueueFilter("IN_PROGRESS"); document.getElementById("officer-queue")?.scrollIntoView({ behavior: "smooth" }); }}>
+            <Clock3 size={18} /><span>In Progress</span><b>{counts.active}</b>
+          </button>
+          <button onClick={() => { setQueueFilter("RESOLUTION_SUBMITTED"); document.getElementById("officer-queue")?.scrollIntoView({ behavior: "smooth" }); }}>
+            <Navigation size={18} /><span>Verification</span><b>{counts.verification}</b>
+          </button>
+          <button onClick={() => { setQueueFilter("CLOSED"); document.getElementById("officer-queue")?.scrollIntoView({ behavior: "smooth" }); }}>
+            <CheckCircle2 size={18} /><span>Closed Cases</span><b>{counts.closed}</b>
+          </button>
+          <button onClick={() => document.getElementById("officer-map")?.scrollIntoView({ behavior: "smooth" })}>
+            <Map size={18} /><span>Live Map</span>
+          </button>
+        </nav>
+
+        <div className="officer-sidebar-summary">
+          <span className="officer-sidebar-label">TODAY</span>
+          <div><strong>{issues.length}</strong><span>total assigned</span></div>
+          <div><strong>{counts.active}</strong><span>active in field</span></div>
+          <div><strong>{counts.verification}</strong><span>awaiting verification</span></div>
+        </div>
+
+        <div className="officer-sidebar-bottom">
+          <div className="officer-sidebar-online"><span className="online-dot" /><div><strong>Officer online</strong><span>Ready for field work</span></div></div>
+          <div className="officer-sidebar-user"><div className="officer-avatar">DE</div><div><strong>Demo Electrical Officer</strong><span>Electrical Department</span></div></div>
+          <button className="officer-logout-button" onClick={handleLogout}>
+            <LogOut size={16} />
+            <span>Log out</span>
+          </button>
+        </div>
+      </aside>
+
+      <main className="officer-content">
+        <header className="officer-topbar officer-topbar-modern">
+          <div className="officer-topbar-heading">
+            <span className="officer-topbar-kicker">FIELD OPERATIONS</span>
+            <strong>Dashboard</strong>
+            <p>Track your cases, monitor field activity and make your city better.</p>
+          </div>
+          <div className="officer-profile-pill">
+            <div className="officer-avatar">DE</div>
+            <div><strong>Demo Electrical Officer</strong><span>Electrical Department</span></div>
+            <b>OFFICER</b>
+            <span className="officer-profile-online"><span /> Online</span>
+          </div>
+        </header>
+
+        <div className="officer-page-wrap">
+          {error && <div className="officer-error-banner"><AlertCircle size={19} /><div><strong>Unable to load cases</strong><span>{error}</span></div><button onClick={fetchIssues}>Try again</button></div>}
+
+          <section className="officer-top-command-grid">
+            <article className="officer-map-preview-section officer-map-card" id="officer-map">
+              <div className="officer-map-shell-header">
+                <div className="officer-map-shell-title">
+                  <div className="officer-map-icon"><Map size={21} /></div>
+                  <div>
+                    <span className="officer-map-shell-kicker">CIVICPULSE MAP</span>
+                    <h2>Issues in the <span>field</span></h2>
+                    <p>See civic issues by location and track their current state.</p>
+                  </div>
+                </div>
+                <div className="officer-map-shell-meta">
+                  <span className="officer-map-count"><strong>{issues.length}</strong> issues mapped</span>
+                  <span className="officer-map-live officer-map-live-dark"><span /> Live map</span>
+                </div>
               </div>
-              <button onClick={fetchIssues} style={styles.refresh}>↻ Refresh</button>
+
+              <div className="officer-map-filter-row">
+                <span className="officer-map-filter is-active">All Issues <b>{issues.length}</b></span>
+                <span className="officer-map-filter officer-map-filter-red">Reported <b>{issues.filter((issue) => ["REPORTED", "ASSIGNED"].includes(String(issue.status).toUpperCase())).length}</b></span>
+                <span className="officer-map-filter officer-map-filter-orange">In Progress <b>{counts.active}</b></span>
+                <span className="officer-map-filter officer-map-filter-green">Resolved <b>{counts.closed}</b></span>
+                <span className="officer-map-filter officer-map-filter-muted">Others <b>{counts.verification}</b></span>
+              </div>
+
+              <div className="officer-map-preview">
+                <div className="officer-map-native">
+                  <CivicMap />
+                </div>
+                <div className="officer-map-overlay-note">
+                  <Map size={15} />
+                  Live issue locations
+                </div>
+              </div>
+
+              <div className="officer-map-footer-action">
+                <button onClick={() => document.getElementById("officer-map")?.scrollIntoView({ behavior: "smooth" })}>
+                  <Navigation size={15} /> Open field map <ChevronRight size={15} />
+                </button>
+              </div>
+            </article>
+
+            <aside className="officer-activity-card">
+              <div className="officer-activity-heading">
+                <span className="officer-section-eyebrow">FIELD OVERVIEW</span>
+                <h2>Today's Activity</h2>
+                <p>Quick stats from your assigned area.</p>
+              </div>
+
+              <div className="officer-activity-grid">
+                <div className="officer-activity-stat officer-activity-stat-red">
+                  <span><MapPin size={18} /></span>
+                  <strong>{issues.length}</strong>
+                  <small>Total Issues</small>
+                  <em>{issues.length ? `${issues.length} assigned today` : "No assigned cases"}</em>
+                </div>
+                <div className="officer-activity-stat officer-activity-stat-blue">
+                  <span><ClipboardList size={18} /></span>
+                  <strong>{issues.length}</strong>
+                  <small>Assigned to You</small>
+                  <em>Active case queue</em>
+                </div>
+                <div className="officer-activity-stat officer-activity-stat-green">
+                  <span><CheckCircle2 size={18} /></span>
+                  <strong>{counts.closed}</strong>
+                  <small>Resolved</small>
+                  <em>Closed cases</em>
+                </div>
+                <div className="officer-activity-stat officer-activity-stat-orange">
+                  <span><Clock3 size={18} /></span>
+                  <strong>{counts.active}</strong>
+                  <small>In Progress</small>
+                  <em>Currently in field</em>
+                </div>
+              </div>
+
+              <button className="officer-route-card" onClick={() => document.getElementById("officer-map")?.scrollIntoView({ behavior: "smooth" })}>
+                <span><Route size={20} /></span>
+                <div><strong>Review your route</strong><small>Find the next issue to handle in your assigned area.</small></div>
+                <ChevronRight size={20} />
+              </button>
+            </aside>
+          </section>
+
+          <section className="officer-workflow-section officer-workflow-compact" id="officer-workflow">
+            <div><span className="officer-section-eyebrow">CIVICPULSE WORKFLOW</span><h2>Every case leaves a trail.</h2><p>From assignment to citizen confirmation, each step is traceable.</p></div>
+            <div className="officer-workflow-line">{["Report", "Route", "Assign", "Resolve", "Verify", "Close"].map((step, index) => <div className="officer-workflow-step" key={step}><span>{String(index + 1).padStart(2, "0")}</span><strong>{step}</strong>{index < 5 && <ChevronRight size={15} />}</div>)}</div>
+          </section>
+
+          <section className="officer-queue-panel" id="officer-queue">
+            <div className="officer-queue-header">
+              <div><span className="officer-section-eyebrow">WORK QUEUE</span><h2>Assigned civic cases</h2><p>Prioritize field work and keep every resolution traceable.</p></div>
+              <button className="officer-refresh-button" onClick={fetchIssues} disabled={loading}><RefreshCw size={15} className={loading ? "officer-spin" : ""} /> Refresh</button>
             </div>
 
-<div style={styles.kpiGrid}>
-  <div
-    style={{
-      ...styles.kpiCard,
-      borderTop: "3px solid #2563eb"
-    }}
-  >
-    <span style={styles.kpiLabel}>Assigned</span>
-    <strong style={styles.kpiValue}>{counts.assigned}</strong>
-    <span style={styles.kpiHint}>Ready to start</span>
-  </div>
-
-  <div
-    style={{
-      ...styles.kpiCard,
-      borderTop: "3px solid #d97706"
-    }}
-  >
-    <span style={styles.kpiLabel}>Active</span>
-    <strong style={styles.kpiValue}>{counts.active}</strong>
-    <span style={styles.kpiHint}>Work in progress</span>
-  </div>
-
-  <div
-    style={{
-      ...styles.kpiCard,
-      borderTop: "3px solid #ea580c"
-    }}
-  >
-    <span style={styles.kpiLabel}>Awaiting verification</span>
-    <strong style={styles.kpiValue}>{counts.verification}</strong>
-    <span style={styles.kpiHint}>Evidence submitted</span>
-  </div>
-
-  <div
-    style={{
-      ...styles.kpiCard,
-      borderTop: "3px solid #16a34a"
-    }}
-  >
-    <span style={styles.kpiLabel}>Closed</span>
-    <strong style={styles.kpiValue}>{counts.closed}</strong>
-    <span style={styles.kpiHint}>Completed cases</span>
-  </div>
-</div>
-
-            <div style={styles.workflowPanel}>
-              <div style={styles.workflowHeader}>
-                <div>
-                  <span style={styles.eyebrow}>CIVICPULSE WORKFLOW</span>
-                  <h3 style={styles.workflowTitle}>One traceable journey</h3>
-                </div>
-                <span style={styles.workflowCaption}>REPORT → ROUTE → RESOLVE → VERIFY → CLOSE</span>
-              </div>
-
-              <div style={styles.workflowTrack}>
-                {["Report", "Route", "Assign", "Resolve", "Verify", "Close"].map((step, index) => (
-                  <div key={step} style={styles.workflowItem}>
-                    <div style={styles.workflowNumber}>{String(index + 1).padStart(2, "0")}</div>
-                    <strong>{step}</strong>
-                    {index < 5 && <span style={styles.workflowArrow}>→</span>}
-                  </div>
+            <div className="officer-queue-toolbar">
+              <div className="officer-filter-tabs">
+                {[{ key: "ALL", label: "All", count: issues.length }, { key: "ASSIGNED", label: "Assigned", count: counts.assigned }, { key: "IN_PROGRESS", label: "Active", count: counts.active }, { key: "RESOLUTION_SUBMITTED", label: "Verification", count: counts.verification }, { key: "CLOSED", label: "Closed", count: counts.closed }].map((filter) => (
+                  <button key={filter.key} className={queueFilter === filter.key ? "is-active" : ""} onClick={() => setQueueFilter(filter.key)}>{filter.label}<span>{filter.count}</span></button>
                 ))}
               </div>
-            </div>
-
-            <div style={styles.sectionHeaderRow}>
-              <div>
-                <h2 style={{ margin: 0 }}>Assigned Issues</h2>
-                <p style={styles.muted}>Cases currently assigned to your department workflow.</p>
-              </div>
-              <span style={styles.caseCount}>{issues.length} case{issues.length === 1 ? "" : "s"}</span>
+              <input className="officer-search" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search case, category or ward..." aria-label="Search cases" />
             </div>
 
             {loading ? (
-              <p>Loading issues...</p>
-            ) : issues.length === 0 ? (
-              <div style={styles.empty}>
-                <h3>No assigned issues</h3>
-                <p>New civic issues assigned to you will appear here.</p>
-              </div>
+              <div className="officer-issue-grid">{[1, 2, 3].map((item) => <div className="officer-skeleton-card" key={item}><div className="officer-skeleton officer-skeleton-short" /><div className="officer-skeleton officer-skeleton-title" /><div className="officer-skeleton" /><div className="officer-skeleton officer-skeleton-small" /></div>)}</div>
+            ) : visibleIssues.length === 0 ? (
+              <div className="officer-empty-state"><div className="officer-empty-icon"><CheckCircle2 size={23} /></div><h3>No cases match this view</h3><p>Try another filter or refresh the case queue.</p><button onClick={() => { setQueueFilter("ALL"); setSearchTerm(""); fetchIssues(); }}>Reset queue</button></div>
             ) : (
-              <div style={styles.grid}>
-                {issues.map((issue) => (
-                  <div key={issue.id} style={styles.card}>
-                    <div style={styles.cardTop}>
-                      <span style={styles.issueCode}>{issue.issue_code}</span>
-                      <span style={styles.status}>{statusLabel(issue.status)}</span>
-                    </div>
-
-                    <div style={styles.issueCardTitleRow}>
-                      <div>
-                        <h3 style={{ margin: 0, textTransform: "capitalize" }}>{issue.category}</h3>
-                        <p style={styles.description}>{issue.description}</p>
-                      </div>
-                      <div style={styles.issuePriority}>{issue.priority || "MEDIUM"}</div>
-                    </div>
-
-                    <div style={styles.info}>
-                      <div>
-                        <span style={styles.label}>Ward</span>
-                        <strong>{issue.ward || "Not assigned"}</strong>
-                      </div>
-                      <div>
-                        <span style={styles.label}>Workflow</span>
-                        <strong>{statusLabel(issue.status)}</strong>
-                      </div>
-                    </div>
-
-                    <div style={styles.location}>
-                      <span>⌖</span> {issue.latitude}, {issue.longitude}
-                      <span style={styles.locationVerifiedHint}> · GPS reference</span>
-                    </div>
-
-                    <button onClick={() => setSelectedIssue(issue)} style={styles.action}>
-                      Open case →
-                    </button>
-                  </div>
-                ))}
+              <div className="officer-issue-grid">
+                {visibleIssues.map((issue) => {
+                  const status = getStatus(issue.status);
+                  return (
+                    <article className="officer-issue-card" key={issue.id} onClick={() => openCase(issue)}>
+                      <div className="officer-issue-topline"><span className="officer-issue-code">{issue.issue_code}</span><span className={`officer-status officer-status-${status.tone}`}>{status.label}</span></div>
+                      <div className="officer-issue-title-row"><div><span>{issue.category}</span><h3>{issue.description || issue.category}</h3></div><span className={`officer-priority officer-priority-${String(issue.priority || "MEDIUM").toLowerCase()}`}>{issue.priority || "MEDIUM"}</span></div>
+                      <div className="officer-issue-details"><div><span>WARD</span><strong>{issue.ward || "Not assigned"}</strong></div><div><span>REPORTED</span><strong>{formatDate(issue.created_at || issue.reported_at)}</strong></div></div>
+                      <div className="officer-issue-footer"><span><MapPin size={14} /> {issue.latitude}, {issue.longitude}</span><button onClick={(event) => { event.stopPropagation(); openCase(issue); }}>Open case <ChevronRight size={16} /></button></div>
+                    </article>
+                  );
+                })}
               </div>
             )}
-          </div>
-        )}
+          </section>
+        </div>
       </main>
     </div>
   );
 }
 
-/* =========================================================
-   CITIZEN DASHBOARD
-   ========================================================= */
+
+const REPORT_CATEGORY_GROUPS = [
+  {
+    label: "ROADS & FOOTPATHS",
+    options: [
+      "Potholes",
+      "Damaged roads",
+      "Broken footpaths",
+      "Open manholes",
+      "Road obstructions",
+    ],
+  },
+  {
+    label: "WASTE & CLEANLINESS",
+    options: [
+      "Garbage accumulation",
+      "Overflowing bins",
+      "Illegal dumping",
+      "Public-area cleanliness issues",
+    ],
+  },
+  {
+    label: "PUBLIC INFRASTRUCTURE",
+    options: [
+      "Broken streetlights",
+      "Damaged road signs",
+      "Damaged public structures",
+      "Damaged barriers",
+    ],
+  },
+  {
+    label: "WATER & DRAINAGE",
+    options: [
+      "Water leakage",
+      "Drain blockage",
+      "Sewage issues",
+      "Waterlogging / flooding",
+    ],
+  },
+  {
+    label: "PUBLIC SPACES & OTHER",
+    options: [
+      "Damaged park/playground equipment",
+      "Fallen trees or branches",
+      "Encroachments or public obstructions",
+      "Other location-based civic issues",
+    ],
+  },
+];
+
+function ReportIssueForm() {
+  const [issueGroup, setIssueGroup] = useState("");
+  const [category, setCategory] = useState("");
+  const [description, setDescription] = useState("");
+  const [location, setLocation] = useState(null);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [photo, setPhoto] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitMessage, setSubmitMessage] = useState("");
+  const [submitError, setSubmitError] = useState("");
+
+  const selectedIssueGroup = REPORT_CATEGORY_GROUPS.find(
+    (group) => group.label === issueGroup
+  );
+
+  const handleIssueGroupChange = (event) => {
+    setIssueGroup(event.target.value);
+    // Reset the second dropdown whenever the main category changes.
+    setCategory("");
+    setSubmitError("");
+    setSubmitMessage("");
+  };
+
+  const getLocation = () => {
+    if (!navigator.geolocation) {
+      setSubmitError("Location is not supported by this browser.");
+      return;
+    }
+
+    setLocationLoading(true);
+    setSubmitError("");
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocation({
+          latitude: Number(position.coords.latitude.toFixed(7)),
+          longitude: Number(position.coords.longitude.toFixed(7)),
+          accuracy: Math.round(position.coords.accuracy || 0),
+        });
+        setLocationLoading(false);
+      },
+      (geoError) => {
+        setLocationLoading(false);
+        if (geoError.code === 1) {
+          setSubmitError("Location permission was denied. Please allow location access and try again.");
+        } else if (geoError.code === 2) {
+          setSubmitError("Your current location could not be determined.");
+        } else {
+          setSubmitError("Location request timed out. Please try again.");
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+  const handlePhoto = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setSubmitError("Please select an image file.");
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setSubmitError("Please choose an image smaller than 10 MB.");
+      return;
+    }
+
+    setPhoto(file);
+    setSubmitError("");
+    setSubmitMessage("");
+    const url = URL.createObjectURL(file);
+    setPhotoPreview((oldUrl) => {
+      if (oldUrl) URL.revokeObjectURL(oldUrl);
+      return url;
+    });
+  };
+
+  const removePhoto = () => {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhoto(null);
+    setPhotoPreview("");
+  };
+
+  const resetForm = () => {
+    removePhoto();
+    setIssueGroup("");
+    setCategory("");
+    setDescription("");
+    setLocation(null);
+    setSubmitMessage("");
+    setSubmitError("");
+  };
+
+  const submitReport = async (event) => {
+    event.preventDefault();
+    setSubmitError("");
+    setSubmitMessage("");
+
+    if (!issueGroup || !category || !description.trim()) {
+      setSubmitError("Select a main category, a specific issue, and describe what is happening.");
+      return;
+    }
+
+    if (!location) {
+      setSubmitError("Add your current location before submitting the report.");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      /*
+       * The supplied project specification confirms that the backend accepts
+       * category, description, latitude and longitude. Photo persistence is
+       * intentionally kept frontend-ready until the backend upload contract
+       * is provided, so we do not invent a new API or change the backend.
+       */
+      const response = await axios.post(`${API}/issues`, {
+        category,
+        description: description.trim(),
+        latitude: location.latitude,
+        longitude: location.longitude,
+      });
+
+      if (response.data?.status === "ok" || response.data?.issue) {
+        setSubmitMessage(
+          photo
+            ? "Report submitted. Your location was attached. The captured photo is ready for the project's photo-upload integration."
+            : "Report submitted successfully."
+        );
+        setDescription("");
+        setCategory("");
+        setLocation(null);
+        removePhoto();
+      } else {
+        setSubmitMessage("Report submitted successfully.");
+      }
+    } catch (requestError) {
+      console.error("Failed to submit civic report:", requestError);
+      setSubmitError(
+        requestError.response?.data?.message ||
+          "The report could not be submitted. Please check the server and try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section className="citizen-report-card" id="citizen-report">
+      <div className="citizen-report-header">
+        <div>
+          <span className="citizen-section-label">REPORT A CIVIC ISSUE</span>
+          <h2>Something broken in your area?</h2>
+          <p>Choose what you found, describe it, and attach a location-aware photo from the field.</p>
+        </div>
+        <div className="citizen-report-badge">
+          <ShieldCheck size={16} />
+          Evidence ready
+        </div>
+      </div>
+
+      <form className="citizen-report-form" onSubmit={submitReport}>
+        <div className="citizen-report-category citizen-report-category-grid">
+          <div className="citizen-category-field">
+            <label htmlFor="issue-group">1. What type of civic issue is this?</label>
+            <select
+              id="issue-group"
+              value={issueGroup}
+              onChange={handleIssueGroupChange}
+            >
+              <option value="">Select a category</option>
+              {REPORT_CATEGORY_GROUPS.map((group) => (
+                <option value={group.label} key={group.label}>
+                  {group.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="citizen-category-field">
+            <label htmlFor="issue-category">2. What specifically is wrong?</label>
+            <select
+              id="issue-category"
+              value={category}
+              onChange={(event) => {
+                setCategory(event.target.value);
+                setSubmitError("");
+                setSubmitMessage("");
+              }}
+              disabled={!issueGroup}
+            >
+              <option value="">
+                {issueGroup ? "Select a specific issue" : "Select a category first"}
+              </option>
+              {selectedIssueGroup?.options.map((option) => (
+                <option value={option} key={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {category && (
+            <div className="citizen-selected-category">
+              <Check size={15} />
+              {issueGroup} · {category}
+            </div>
+          )}
+        </div>
+
+        <div className="citizen-report-description">
+          <label htmlFor="issue-description">3. Tell us what happened</label>
+          <textarea
+            id="issue-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            maxLength={500}
+            placeholder="Example: The streetlight has been off for three nights near the main road."
+          />
+          <span>{description.length}/500</span>
+        </div>
+
+        <div className="citizen-report-evidence-grid">
+          <div className={`citizen-capture-card ${location ? "ready" : ""}`}>
+            <div className="citizen-capture-top">
+              <div className="citizen-capture-icon"><LocateFixed size={21} /></div>
+              <div>
+                <span className="citizen-section-label">4. REPORT LOCATION</span>
+                <h3>{location ? "Location captured" : "Use your current location"}</h3>
+              </div>
+            </div>
+
+            {location ? (
+              <div className="citizen-location-data">
+                <strong>{location.latitude}, {location.longitude}</strong>
+                <span>Accuracy ±{location.accuracy || "—"} m</span>
+              </div>
+            ) : (
+              <p>We use your device GPS to place the report at the actual issue location.</p>
+            )}
+
+            <button
+              type="button"
+              className="citizen-capture-btn"
+              onClick={getLocation}
+              disabled={locationLoading}
+            >
+              <LocateFixed size={17} />
+              {locationLoading ? "Finding you..." : location ? "Refresh location" : "Use My Location"}
+            </button>
+          </div>
+
+          <div className={`citizen-capture-card ${photo ? "ready" : ""}`}>
+            <div className="citizen-capture-top">
+              <div className="citizen-capture-icon photo"><Camera size={21} /></div>
+              <div>
+                <span className="citizen-section-label">5. ISSUE PHOTO</span>
+                <h3>Capture evidence</h3>
+              </div>
+            </div>
+
+            <label className="citizen-camera-dropzone">
+              {photoPreview ? (
+                <img src={photoPreview} alt="Selected civic issue" />
+              ) : (
+                <>
+                  <Camera size={27} />
+                  <strong>Take a photo</strong>
+                  <span>Camera on mobile · image upload on desktop</span>
+                </>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePhoto}
+              />
+            </label>
+
+            <div className="citizen-photo-meta">
+              <span><ImageIcon size={14} /> {photo ? photo.name : "No photo selected"}</span>
+              {photo && (
+                <button type="button" onClick={removePhoto}>Remove</button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {location && photo && (
+          <div className="citizen-geotag-notice">
+            <MapPin size={18} />
+            <div>
+              <strong>Photo evidence is location-aware</strong>
+              <span>
+                The captured image is paired with your GPS coordinates in this report session.
+                Photo-file persistence will use the project's future upload endpoint without changing the existing issue API.
+              </span>
+            </div>
+          </div>
+        )}
+
+        {submitError && (
+          <div className="citizen-report-message error">
+            <AlertCircle size={17} />
+            {submitError}
+          </div>
+        )}
+
+        {submitMessage && (
+          <div className="citizen-report-message success">
+            <CheckCircle2 size={17} />
+            {submitMessage}
+          </div>
+        )}
+
+        <div className="citizen-report-actions">
+          <button type="button" className="citizen-secondary-btn" onClick={resetForm}>
+            Clear
+          </button>
+          <button type="submit" className="citizen-primary-btn" disabled={submitting}>
+            <Send size={17} />
+            {submitting ? "Submitting..." : "Submit Report"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
 
 function CitizenDashboard() {
   const [issue, setIssue] = useState(null);
   const [resolution, setResolution] = useState(null);
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
 
   const issueId = "1f322f6b-6212-4ca4-be9e-d1c9bb3ed3a4";
 
@@ -517,12 +1089,13 @@ function CitizenDashboard() {
   const fetchCitizenIssue = async () => {
     try {
       setLoading(true);
+      setError("");
       const response = await axios.get(`${API}/issues/citizen/${issueId}`);
       setIssue(response.data.issue || null);
       setResolution(response.data.resolution || null);
-    } catch (error) {
-      console.error("Failed to load citizen issue:", error);
-      alert(error.response?.data?.message || "Failed to load issue");
+    } catch (requestError) {
+      console.error("Failed to load citizen issue:", requestError);
+      setError(requestError.response?.data?.message || "Failed to load your civic case.");
     } finally {
       setLoading(false);
     }
@@ -530,21 +1103,19 @@ function CitizenDashboard() {
 
   const confirmResolution = async () => {
     if (!issue || confirming) return;
-
     try {
       setConfirming(true);
       const response = await axios.post(
         `${API}/issues/${issue.id}/confirm-resolution`,
         { comment: "The issue has been resolved successfully." }
       );
-
       if (response.data.status === "ok") {
         setIssue(response.data.issue);
         alert("Resolution confirmed successfully.");
       }
-    } catch (error) {
-      console.error("Failed to confirm resolution:", error);
-      alert(error.response?.data?.message || "Failed to confirm resolution");
+    } catch (requestError) {
+      console.error("Failed to confirm resolution:", requestError);
+      alert(requestError.response?.data?.message || "Failed to confirm resolution");
     } finally {
       setConfirming(false);
     }
@@ -552,18 +1123,16 @@ function CitizenDashboard() {
 
   const closeIssue = async () => {
     if (!issue || issue.status !== "CITIZEN_CONFIRMED") return;
-
     try {
       setConfirming(true);
       const response = await axios.post(`${API}/issues/${issue.id}/close`);
-
       if (response.data.status === "ok") {
         setIssue(response.data.issue);
         alert("Issue closed successfully.");
       }
-    } catch (error) {
-      console.error("Failed to close issue:", error);
-      alert(error.response?.data?.message || "Failed to close issue");
+    } catch (requestError) {
+      console.error("Failed to close issue:", requestError);
+      alert(requestError.response?.data?.message || "Failed to close issue");
     } finally {
       setConfirming(false);
     }
@@ -577,166 +1146,193 @@ function CitizenDashboard() {
   };
 
   const statusSteps = [
-    { key: "REPORTED", label: "Submitted", detail: "Issue received" },
-    { key: "ROUTED", label: "Routed", detail: "Sent to department" },
-    { key: "ASSIGNED", label: "Assigned", detail: "Officer assigned" },
-    { key: "IN_PROGRESS", label: "In Progress", detail: "Field work started" },
-    { key: "RESOLUTION_SUBMITTED", label: "Resolution Submitted", detail: "Evidence submitted" },
-    { key: "LOCATION_VERIFIED", label: "Location Verified", detail: "GPS evidence checked" },
-    { key: "CITIZEN_CONFIRMED", label: "Citizen Confirmed", detail: "You confirmed the fix" },
-    { key: "CLOSED", label: "Closed", detail: "Case completed" },
+    { key: "REPORTED", label: "Submitted", detail: "Your issue was received by CivicPulse." },
+    { key: "ROUTED", label: "Routed", detail: "The report was sent to the responsible department." },
+    { key: "ASSIGNED", label: "Assigned", detail: "An officer was assigned to the case." },
+    { key: "IN_PROGRESS", label: "In Progress", detail: "Field work has started." },
+    { key: "RESOLUTION_SUBMITTED", label: "Resolution Submitted", detail: "The officer submitted resolution evidence." },
+    { key: "LOCATION_VERIFIED", label: "Location Verified", detail: "CivicPulse checked the submitted GPS evidence." },
+    { key: "CITIZEN_CONFIRMED", label: "Citizen Confirmed", detail: "You confirmed the reported issue was resolved." },
+    { key: "CLOSED", label: "Closed", detail: "The civic case is complete." },
   ];
 
   const currentStep = issue ? statusSteps.findIndex((step) => step.key === issue.status) : -1;
   const currentStatus = issue ? statusSteps[currentStep] : null;
+  const progress = currentStep >= 0 ? Math.round(((currentStep + 1) / statusSteps.length) * 100) : 0;
 
-  const statusColors = {
-    REPORTED: { bg: "#fef2f2", border: "#fecaca", text: "#b91c1c" },
-    ROUTED: { bg: "#eff6ff", border: "#bfdbfe", text: "#1d4ed8" },
-    ASSIGNED: { bg: "#eff6ff", border: "#bfdbfe", text: "#1d4ed8" },
-    IN_PROGRESS: { bg: "#fffbeb", border: "#fde68a", text: "#b45309" },
-    RESOLUTION_SUBMITTED: { bg: "#f5f3ff", border: "#ddd6fe", text: "#6d28d9" },
-    LOCATION_VERIFIED: { bg: "#f0fdf4", border: "#bbf7d0", text: "#15803d" },
-    CITIZEN_CONFIRMED: { bg: "#f0fdf4", border: "#bbf7d0", text: "#15803d" },
-    CLOSED: { bg: "#f0fdf4", border: "#bbf7d0", text: "#15803d" },
+  const statusMap = {
+    REPORTED: { label: "Report received", tone: "danger" },
+    ROUTED: { label: "Routed to department", tone: "info" },
+    ASSIGNED: { label: "Officer assigned", tone: "info" },
+    IN_PROGRESS: { label: "Work in progress", tone: "warning" },
+    RESOLUTION_SUBMITTED: { label: "Awaiting verification", tone: "purple" },
+    LOCATION_VERIFIED: { label: "Ready for your confirmation", tone: "success" },
+    CITIZEN_CONFIRMED: { label: "Confirmed by you", tone: "success" },
+    CLOSED: { label: "Case closed", tone: "success" },
   };
 
+  const statusInfo = statusMap[issue?.status] || { label: "Loading status", tone: "info" };
+
   return (
-    <div style={styles.app}>
-      <header style={styles.header}>
-        <div>
-          <div style={styles.brandRow}>
-            <div style={styles.brandMark}>CP</div>
-            <div>
-              <h1 style={styles.title}>CivicPulse</h1>
-              <p style={styles.subtitle}>Citizen · Complaint Tracker</p>
-            </div>
+    <div className="citizen-dashboard">
+      <aside className="citizen-sidebar">
+        <div className="citizen-brand">
+          <div className="citizen-brand-mark">CP</div>
+          <div>
+            <div className="citizen-brand-name">Civic<span>Pulse</span></div>
+            <div className="citizen-brand-subtitle">Citizen Portal</div>
           </div>
         </div>
 
-        <div style={styles.citizenBadge}>CITIZEN</div>
-      </header>
+        <div className="citizen-sidebar-label">MY CIVIC SPACE</div>
+        <nav className="citizen-nav">
+          <button className="citizen-nav-item active" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+            <Home size={18} /> Dashboard
+          </button>
+          <button className="citizen-nav-item" onClick={() => document.getElementById("citizen-map")?.scrollIntoView({ behavior: "smooth" })}>
+            <Map size={18} /> Live Map
+          </button>
+          <button className="citizen-nav-item report" onClick={() => document.getElementById("citizen-report")?.scrollIntoView({ behavior: "smooth" })}>
+            <Send size={18} /> Report Issue
+          </button>
+          <button className="citizen-nav-item" onClick={() => document.getElementById("citizen-case")?.scrollIntoView({ behavior: "smooth" })}>
+            <FileText size={18} /> My Report
+          </button>
+          <button className="citizen-nav-item" onClick={() => document.getElementById("citizen-timeline")?.scrollIntoView({ behavior: "smooth" })}>
+            <Activity size={18} /> Progress
+          </button>
+          <button className="citizen-nav-item" onClick={() => document.getElementById("citizen-evidence")?.scrollIntoView({ behavior: "smooth" })}>
+            <ShieldCheck size={18} /> Evidence
+          </button>
+        </nav>
 
-      <main style={styles.main}>
-        <div style={citizenStyles.pageIntro}>
-          <div>
-            <span style={citizenStyles.eyebrow}>YOUR CIVIC CASE</span>
-            <h2 style={citizenStyles.pageTitle}>Track your issue from report to resolution.</h2>
-            <p style={citizenStyles.pageSubtitle}>
-              Follow every important step and see the evidence behind the final resolution.
-            </p>
-          </div>
-
-          <button onClick={fetchCitizenIssue} style={styles.refresh}>
-            ↻ Refresh
+        <div className="citizen-sidebar-bottom">
+          <button className="citizen-logout" onClick={() => { window.location.href = "/"; }}>
+            <LogOut size={18} /> Log Out
           </button>
         </div>
+      </aside>
+
+      <main className="citizen-main">
+        <header className="citizen-topbar">
+          <div>
+            <span className="citizen-top-eyebrow">CIVIC CASE TRACKER</span>
+            <h1>Track your report.</h1>
+            <p>See what has happened, what is being verified, and what happens next.</p>
+          </div>
+          <div className="citizen-user-card">
+            <div className="citizen-user-avatar">C</div>
+            <div>
+              <strong>Citizen Portal</strong>
+              <span>Case tracking</span>
+            </div>
+            <span className="citizen-online-dot"><i /> Live</span>
+          </div>
+        </header>
 
         {loading ? (
-          <div style={citizenStyles.loadingCard}>
-            <div style={citizenStyles.loadingBar} />
-            <div style={{ ...citizenStyles.loadingBar, width: "62%" }} />
-            <div style={{ ...citizenStyles.loadingBar, width: "84%" }} />
+          <div className="citizen-loading-grid">
+            <div className="citizen-skeleton hero" />
+            <div className="citizen-skeleton side" />
+            <div className="citizen-skeleton wide" />
           </div>
+        ) : error ? (
+          <section className="citizen-error-card">
+            <div className="citizen-error-icon"><AlertCircle size={22} /></div>
+            <div>
+              <span className="citizen-top-eyebrow">UNABLE TO LOAD CASE</span>
+              <h2>We couldn't load your civic report.</h2>
+              <p>{error}</p>
+            </div>
+            <button onClick={fetchCitizenIssue} className="citizen-primary-btn"><RefreshCw size={16} /> Try again</button>
+          </section>
         ) : !issue ? (
-          <div style={styles.empty}>
-            <div style={styles.emptyIcon}>✓</div>
-            <h3>Issue not found</h3>
-            <p>The requested civic issue could not be loaded.</p>
-          </div>
+          <section className="citizen-empty-card">
+            <div className="citizen-empty-icon"><FileText size={24} /></div>
+            <span className="citizen-top-eyebrow">NO CASE FOUND</span>
+            <h2>Your civic report isn't available.</h2>
+            <p>The requested case could not be loaded.</p>
+            <button onClick={() => window.location.href = "/"} className="citizen-secondary-btn">Return home</button>
+          </section>
         ) : (
-          <div style={citizenStyles.caseShell}>
-            <div style={citizenStyles.caseHeader}>
-              <div>
-                <div style={citizenStyles.caseMetaRow}>
-                  <span style={styles.issueCode}>{issue.issue_code}</span>
-                  <span style={citizenStyles.categoryLabel}>{issue.category}</span>
-                </div>
-                <h2 style={citizenStyles.caseTitle}>{issue.description}</h2>
-                <p style={citizenStyles.caseSubline}>
-                  {issue.ward || "Ward not assigned"} · Priority {issue.priority || "MEDIUM"}
-                </p>
-              </div>
-
-              <div
-                style={{
-                  ...citizenStyles.statusHero,
-                  ...(statusColors[issue.status] || statusColors.ROUTED),
-                }}
-              >
-                <span style={citizenStyles.statusHeroLabel}>CURRENT STATUS</span>
-                <strong>{currentStatus?.label || issue.status}</strong>
-                <span>{currentStatus?.detail || "Case in progress"}</span>
-              </div>
-            </div>
-
-            <div style={citizenStyles.progressSummary}>
-              <div>
-                <span style={citizenStyles.summaryLabel}>CASE PROGRESS</span>
-                <strong>{Math.max(currentStep + 1, 0)} / {statusSteps.length} milestones</strong>
-              </div>
-              <div style={citizenStyles.progressTrack}>
-                <div
-                  style={{
-                    ...citizenStyles.progressFill,
-                    width: `${Math.max(((currentStep + 1) / statusSteps.length) * 100, 4)}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            <section style={citizenStyles.section}>
-              <div style={citizenStyles.sectionHeader}>
+          <>
+            <section className="citizen-citizen-map-card" id="citizen-map">
+              <div className="citizen-map-card-header">
                 <div>
-                  <span style={citizenStyles.eyebrow}>TRACEABLE JOURNEY</span>
-                  <h3 style={citizenStyles.sectionTitle}>What happened to your report</h3>
+                  <span className="citizen-section-label">CIVICPULSE MAP</span>
+                  <h2>Issues raised in your area</h2>
+                  <p>See reported civic issues by location and track what is happening nearby.</p>
                 </div>
-                <span style={citizenStyles.sectionHint}>Every milestone is recorded</span>
+                <span className="citizen-map-live"><i /> Live issue map</span>
+              </div>
+              <div className="citizen-map-frame">
+                <CivicMap />
+              </div>
+            </section>
+
+            <ReportIssueForm />
+
+            <section className="citizen-overview-grid" id="citizen-case">
+              <article className="citizen-case-card">
+                <div className="citizen-card-topline">
+                  <span className="citizen-section-label">MY REPORT</span>
+                  <button className="citizen-refresh" onClick={fetchCitizenIssue} title="Refresh case"><RefreshCw size={16} /></button>
+                </div>
+                <div className="citizen-case-code-row">
+                  <span className="citizen-case-code">{issue.issue_code}</span>
+                  <span className={`citizen-status-pill ${statusInfo.tone}`}><i /> {statusInfo.label}</span>
+                </div>
+                <span className="citizen-category">{issue.category || "CIVIC ISSUE"}</span>
+                <h2>{issue.description}</h2>
+                <p className="citizen-case-location"><MapPin size={15} /> {issue.ward || "Ward not assigned"} · Priority {issue.priority || "MEDIUM"}</p>
+
+                <div className="citizen-progress-box">
+                  <div className="citizen-progress-header">
+                    <div>
+                      <span>CASE PROGRESS</span>
+                      <strong>{progress}% complete</strong>
+                    </div>
+                    <strong>{Math.max(currentStep + 1, 0)} / {statusSteps.length}</strong>
+                  </div>
+                  <div className="citizen-progress-track"><div style={{ width: `${Math.max(progress, 3)}%` }} /></div>
+                  <p>{currentStatus?.detail || "Your case is moving through the CivicPulse workflow."}</p>
+                </div>
+              </article>
+
+              <article className="citizen-status-card">
+                <div className="citizen-status-card-icon"><Activity size={22} /></div>
+                <span className="citizen-section-label">CURRENT MILESTONE</span>
+                <h2>{currentStatus?.label || issue.status}</h2>
+                <p>{currentStatus?.detail || "Case in progress."}</p>
+                <div className="citizen-next-step">
+                  <span>NEXT STEP</span>
+                  <strong>{statusSteps[currentStep + 1]?.label || "Case complete"}</strong>
+                  <ChevronRight size={17} />
+                </div>
+              </article>
+            </section>
+
+            <section className="citizen-journey-card" id="citizen-timeline">
+              <div className="citizen-section-heading">
+                <div>
+                  <span className="citizen-section-label">CIVICPULSE WORKFLOW</span>
+                  <h2>Your report's journey</h2>
+                  <p>Every milestone is recorded so you can follow the resolution from submission to closure.</p>
+                </div>
+                <span className="citizen-trace-badge"><CheckCircle2 size={15} /> Traceable case</span>
               </div>
 
-              <div style={citizenStyles.verticalTimeline}>
+              <div className="citizen-stepper">
                 {statusSteps.map((step, index) => {
                   const completed = index <= currentStep;
                   const active = index === currentStep;
-
                   return (
-                    <div key={step.key} style={citizenStyles.timelineRow}>
-                      <div style={citizenStyles.timelineRail}>
-                        <div
-                          style={{
-                            ...citizenStyles.timelineNode,
-                            background: completed ? "#2563eb" : "#e2e8f0",
-                            borderColor: completed ? "#bfdbfe" : "#e2e8f0",
-                            color: completed ? "white" : "#94a3b8",
-                            boxShadow: active ? "0 0 0 6px #dbeafe" : "none",
-                          }}
-                        >
-                          {completed ? "✓" : index + 1}
-                        </div>
-                        {index < statusSteps.length - 1 && (
-                          <div
-                            style={{
-                              ...citizenStyles.timelineLine,
-                              background: index < currentStep ? "#93c5fd" : "#e2e8f0",
-                            }}
-                          />
-                        )}
-                      </div>
-
-                      <div
-                        style={{
-                          ...citizenStyles.timelineContent,
-                          background: active ? "#f8fbff" : "white",
-                          borderColor: active ? "#bfdbfe" : "#e2e8f0",
-                        }}
-                      >
-                        <div>
-                          <strong style={{ color: completed ? "#0f172a" : "#94a3b8" }}>
-                            {step.label}
-                          </strong>
-                          <p>{step.detail}</p>
-                        </div>
-                        {active && <span style={citizenStyles.nowBadge}>CURRENT</span>}
+                    <div className={`citizen-step ${completed ? "completed" : ""} ${active ? "active" : ""}`} key={step.key}>
+                      <div className="citizen-step-node">{completed ? <CheckCircle2 size={17} /> : index + 1}</div>
+                      {index < statusSteps.length - 1 && <div className="citizen-step-line" />}
+                      <div className="citizen-step-copy">
+                        <strong>{step.label}</strong>
+                        <span>{step.detail}</span>
                       </div>
                     </div>
                   );
@@ -744,125 +1340,93 @@ function CitizenDashboard() {
               </div>
             </section>
 
-            <section style={citizenStyles.evidenceGridSection}>
-              <div style={citizenStyles.evidenceCard}>
-                <span style={citizenStyles.eyebrow}>ORIGINAL REPORT</span>
-                <h3 style={citizenStyles.evidenceTitle}>Where you reported it</h3>
-                <div style={citizenStyles.coordinateLarge}>
-                  <span>📍</span>
-                  <strong>{issue.latitude}, {issue.longitude}</strong>
-                </div>
-                <div style={citizenStyles.evidenceMeta}>
+            <section className="citizen-evidence-layout" id="citizen-evidence">
+              <article className="citizen-evidence-card original">
+                <div className="citizen-evidence-icon blue"><MapPin size={20} /></div>
+                <span className="citizen-section-label">ORIGINAL REPORT</span>
+                <h3>Where you reported it</h3>
+                <div className="citizen-coordinate">{issue.latitude}, {issue.longitude}</div>
+                <div className="citizen-evidence-footer">
                   <span>Reported</span>
                   <strong>{issue.created_at ? new Date(issue.created_at).toLocaleString() : "N/A"}</strong>
                 </div>
-              </div>
+              </article>
 
-              {resolution ? (
-                <div
-                  style={{
-                    ...citizenStyles.evidenceCard,
-                    background: resolution.location_status === "VERIFIED" ? "#f0fdf4" : "#fff7ed",
-                    borderColor: resolution.location_status === "VERIFIED" ? "#bbf7d0" : "#fed7aa",
-                  }}
-                >
-                  <span style={citizenStyles.eyebrow}>RESOLUTION EVIDENCE</span>
-                  <h3 style={citizenStyles.evidenceTitle}>Where the officer resolved it</h3>
-                  <div style={citizenStyles.coordinateLarge}>
-                    <span>📍</span>
-                    <strong>{resolution.latitude}, {resolution.longitude}</strong>
-                  </div>
-                  <div style={citizenStyles.evidenceMetrics}>
-                    <div>
-                      <span>Distance</span>
-                      <strong>{formatDistance(resolution.distance_from_report_meters)}</strong>
+              <article className={`citizen-evidence-card ${resolution?.location_status === "VERIFIED" ? "verified" : "pending"}`}>
+                <div className={`citizen-evidence-icon ${resolution?.location_status === "VERIFIED" ? "green" : "amber"}`}><ShieldCheck size={20} /></div>
+                <span className="citizen-section-label">RESOLUTION EVIDENCE</span>
+                <h3>{resolution ? "Officer's submitted location" : "Waiting for field evidence"}</h3>
+                {resolution ? (
+                  <>
+                    <div className="citizen-coordinate">{resolution.latitude}, {resolution.longitude}</div>
+                    <div className="citizen-evidence-stats">
+                      <div><span>Distance</span><strong>{formatDistance(resolution.distance_from_report_meters)}</strong></div>
+                      <div><span>Verification</span><strong>{resolution.location_status}</strong></div>
                     </div>
-                    <div>
-                      <span>Verification</span>
-                      <strong>{resolution.location_status}</strong>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div style={citizenStyles.evidenceCard}>
-                  <span style={citizenStyles.eyebrow}>RESOLUTION EVIDENCE</span>
-                  <h3 style={citizenStyles.evidenceTitle}>Waiting for field evidence</h3>
-                  <p style={citizenStyles.evidenceCopy}>
-                    Resolution GPS evidence will appear here once the assigned officer submits the fix.
-                  </p>
-                </div>
-              )}
+                  </>
+                ) : (
+                  <p>The officer's GPS evidence will appear here once a resolution is submitted.</p>
+                )}
+              </article>
+
+              <article className="citizen-evidence-card route-card">
+                <div className="citizen-evidence-icon purple"><Route size={20} /></div>
+                <span className="citizen-section-label">CASE TRACE</span>
+                <h3>Built for accountability</h3>
+                <p>Your report, field activity, GPS evidence, verification and confirmation remain connected throughout the case lifecycle.</p>
+                <div className="citizen-trace-mini"><CheckCircle2 size={16} /> Evidence-backed workflow</div>
+              </article>
             </section>
 
             {resolution?.location_status === "VERIFIED" && (
-              <div style={citizenStyles.verifiedBanner}>
-                <div style={citizenStyles.verifiedIcon}>✓</div>
+              <section className="citizen-verified-banner">
+                <div className="citizen-verified-mark"><CheckCircle2 size={22} /></div>
                 <div>
-                  <strong>Location verified by CivicPulse</strong>
-                  <p>
-                    The system checked the officer's submitted location against the original report.
-                    GPS is supporting evidence in the resolution workflow.
-                  </p>
+                  <span className="citizen-section-label">LOCATION VERIFIED</span>
+                  <h3>CivicPulse verified the officer's resolution location.</h3>
+                  <p>The submitted GPS location was checked against the original report. You can now confirm whether the issue is actually resolved.</p>
                 </div>
-              </div>
+              </section>
             )}
 
             {issue.status === "LOCATION_VERIFIED" && (
-              <div style={citizenStyles.actionPanel}>
+              <section className="citizen-action-card">
                 <div>
-                  <span style={citizenStyles.eyebrow}>YOUR CONFIRMATION</span>
-                  <h3>Is the issue actually resolved?</h3>
-                  <p>Confirm the fix so the case can move to the final closure stage.</p>
+                  <span className="citizen-section-label">ACTION REQUIRED</span>
+                  <h2>Is the issue actually resolved?</h2>
+                  <p>Review the resolution and confirm the fix so the case can move toward closure.</p>
                 </div>
-                <button
-                  onClick={confirmResolution}
-                  disabled={confirming}
-                  style={{ ...styles.confirmButton, minWidth: "220px", opacity: confirming ? 0.7 : 1 }}
-                >
-                  {confirming ? "Confirming..." : "Confirm Resolution"}
+                <button onClick={confirmResolution} disabled={confirming} className="citizen-primary-btn">
+                  <CheckCircle2 size={17} /> {confirming ? "Confirming..." : "Confirm Resolution"}
                 </button>
-              </div>
+              </section>
             )}
 
             {issue.status === "CITIZEN_CONFIRMED" && (
-              <div style={citizenStyles.actionPanel}>
+              <section className="citizen-action-card confirmed">
                 <div>
-                  <span style={citizenStyles.eyebrow}>CONFIRMATION RECEIVED</span>
-                  <h3>Your resolution confirmation is recorded.</h3>
-                  <p>Close the case when you are ready to complete the civic issue lifecycle.</p>
+                  <span className="citizen-section-label">CONFIRMATION RECEIVED</span>
+                  <h2>Your confirmation is recorded.</h2>
+                  <p>Close the case when you're ready to complete the CivicPulse lifecycle.</p>
                 </div>
-                <button
-                  onClick={closeIssue}
-                  disabled={confirming}
-                  style={{ ...styles.confirmButton, minWidth: "180px", opacity: confirming ? 0.7 : 1 }}
-                >
-                  {confirming ? "Closing..." : "Close Issue"}
+                <button onClick={closeIssue} disabled={confirming} className="citizen-primary-btn">
+                  <CheckCircle2 size={17} /> {confirming ? "Closing..." : "Close Issue"}
                 </button>
-              </div>
+              </section>
             )}
 
             {issue.status === "CLOSED" && (
-              <div style={citizenStyles.closedHero}>
-                <div style={citizenStyles.closedIcon}>✓</div>
+              <section className="citizen-complete-card">
+                <div className="citizen-complete-icon"><CheckCircle2 size={28} /></div>
                 <div>
-                  <span style={citizenStyles.eyebrow}>CASE COMPLETE</span>
-                  <h3>Issue resolved and verified.</h3>
-                  <p>
-                    This civic issue completed the full CivicPulse journey from report to verified resolution and citizen confirmation.
-                  </p>
+                  <span className="citizen-section-label">CASE COMPLETE</span>
+                  <h2>Issue resolved, verified and closed.</h2>
+                  <p>This report completed the full CivicPulse journey from citizen submission to field resolution and confirmation.</p>
                 </div>
-              </div>
+              </section>
             )}
-          </div>
+          </>
         )}
-
-        <div style={styles.navigationBox}>
-          <span>Other Views:</span>
-          <div style={styles.navigationActions}>
-            <button onClick={() => { window.location.href = "/officer"; }} style={styles.linkButton}>Officer →</button>
-            <button onClick={() => { window.location.href = "/admin"; }} style={styles.linkButton}>Admin →</button>
-          </div>
-        </div>
       </main>
     </div>
   );
