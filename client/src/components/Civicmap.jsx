@@ -10,7 +10,7 @@ import L from "leaflet";
 
 import "leaflet/dist/leaflet.css";
 
-const API = "http://localhost:5000/api";
+const API = import.meta.env.VITE_API_URL;
 
 const DEFAULT_CENTER = [23.3441, 85.3096];
 
