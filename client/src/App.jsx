@@ -1,6 +1,6 @@
 import CivicMap from "./components/CivicMap";
 import { useEffect, useState } from "react";
-import axios from "axios";
+import api from "./lib/api";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -43,7 +43,7 @@ function OfficerDashboard() {
   const fetchIssues = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/issues/officer/${officerId}`);
+      const response = await api.get(`${API}/issues/officer/${officerId}`);
       setIssues(response.data.issues || []);
     } catch (error) {
       console.error("Failed to fetch issues:", error);
@@ -57,7 +57,7 @@ function OfficerDashboard() {
 
     try {
       setStartingWork(true);
-      const response = await axios.post(
+      const response = await api.post(
         `${API}/issues/${selectedIssue.id}/start-work`
       );
 
@@ -95,7 +95,7 @@ function OfficerDashboard() {
             const latitude = position.coords.latitude;
             const longitude = position.coords.longitude;
 
-            const response = await axios.post(
+            const response = await api.post(
               `${API}/issues/${selectedIssue.id}/submit-resolution`,
               { latitude, longitude, photo_url: null }
             );
@@ -503,7 +503,7 @@ function CitizenDashboard() {
   const fetchCitizenIssue = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/issues/citizen/${issueId}`);
+      const response = await api.get(`${API}/issues/citizen/${issueId}`);
       setIssue(response.data.issue || null);
       setResolution(response.data.resolution || null);
     } catch (error) {
@@ -519,7 +519,7 @@ function CitizenDashboard() {
 
     try {
       setConfirming(true);
-      const response = await axios.post(
+      const response = await api.post(
         `${API}/issues/${issue.id}/confirm-resolution`,
         { comment: "The issue has been resolved successfully." }
       );
@@ -541,7 +541,7 @@ function CitizenDashboard() {
 
     try {
       setConfirming(true);
-      const response = await axios.post(`${API}/issues/${issue.id}/close`);
+      const response = await api.post(`${API}/issues/${issue.id}/close`);
 
       if (response.data.status === "ok") {
         setIssue(response.data.issue);
@@ -870,7 +870,7 @@ function AdminDashboard() {
   const fetchVerificationQueue = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/issues/admin/verification`);
+      const response = await api.get(`${API}/issues/admin/verification`);
       setQueue(response.data.resolutions || []);
     } catch (error) {
       console.error("Failed to load verification queue:", error);
@@ -885,7 +885,7 @@ function AdminDashboard() {
 
     try {
       setCheckingId(issueId);
-      const response = await axios.post(`${API}/issues/${issueId}/verify-location`);
+      const response = await api.post(`${API}/issues/${issueId}/verify-location`);
 
       if (response.data.status === "ok") {
         const result = response.data;

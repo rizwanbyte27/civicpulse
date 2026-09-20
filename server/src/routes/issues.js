@@ -3,6 +3,11 @@ const supabase = require("../config/supabase");
 const multer = require("multer");
 const path = require("path");
 
+const {
+  requireAuth,
+  requireRole
+} = require("../middleware/auth");
+
 const router = express.Router();
 
 const upload = multer({
@@ -113,7 +118,11 @@ const CATEGORY_TO_DEPARTMENT = {
   water_leakage: "Water"
 };
 
-router.post("/", async (req, res) => {
+router.post(
+  "/",
+  requireAuth,
+  requireRole("citizen"),
+  async (req, res) => {
   try {
     const {
       category,
@@ -195,12 +204,7 @@ router.post("/", async (req, res) => {
     }
 
     // Get our demo citizen
-    const { data: citizen, error: citizenError } =
-      await supabase
-        .from("users")
-        .select("id")
-        .eq("email", "citizen@civicpulse.demo")
-        .single();
+  const citizen = req.auth.profile;
 
     if (citizenError || !citizen) {
       console.error(

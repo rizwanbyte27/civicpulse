@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import axios from "axios";
+import api from "../lib/api";
 import {
   MapContainer,
   TileLayer,
@@ -98,7 +98,7 @@ export default function CivicMap() {
     try {
       setLoading(true);
 
-      const response = await axios.get(`${API}/issues/map`);
+      const response = await api.get(`${API}/issues/map`);
 
       if (response.data.status === "ok") {
         setIssues(response.data.issues || []);
