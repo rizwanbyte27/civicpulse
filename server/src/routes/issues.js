@@ -97,14 +97,60 @@ router.post("/", async (req, res) => {
       ward
     } = req.body;
 
-    if (!category || !description || latitude === undefined || longitude === undefined) {
-      return res.status(400).json({
-        status: "error",
-        message: "category, description, latitude and longitude are required"
-      });
-    }
+    const normalizedCategory =
+  typeof category === "string" ? category.trim().toLowerCase() : "";
 
-    const departmentName = CATEGORY_TO_DEPARTMENT[category];
+const normalizedDescription =
+  typeof description === "string" ? description.trim() : "";
+
+const numericLatitude = Number(latitude);
+const numericLongitude = Number(longitude);
+
+if (
+  !normalizedCategory ||
+  !normalizedDescription ||
+  latitude === undefined ||
+  longitude === undefined
+) {
+  return res.status(400).json({
+    status: "error",
+    message: "category, description, latitude and longitude are required"
+  });
+}
+
+if (
+  !Number.isFinite(numericLatitude) ||
+  numericLatitude < -90 ||
+  numericLatitude > 90
+) {
+  return res.status(400).json({
+    status: "error",
+    message: "latitude must be a valid number between -90 and 90"
+  });
+}
+
+if (
+  !Number.isFinite(numericLongitude) ||
+  numericLongitude < -180 ||
+  numericLongitude > 180
+) {
+  return res.status(400).json({
+    status: "error",
+    message: "longitude must be a valid number between -180 and 180"
+  });
+}
+
+if (
+  normalizedDescription.length < 5 ||
+  normalizedDescription.length > 1000
+) {
+  return res.status(400).json({
+    status: "error",
+    message: "description must be between 5 and 1000 characters"
+  });
+}
+
+    const departmentName = CATEGORY_TO_DEPARTMENT[normalizedCategory];
 
     if (!departmentName) {
       return res.status(400).json({
