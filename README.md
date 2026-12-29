@@ -19,6 +19,13 @@ the citizen confirms the fix before the case is closed.
 4. The role on that row (`citizen`, `officer`, `admin`) decides what they can do.
    New sign-ups are always citizens. An admin sets officers and admins in the
    database (see `supabase/proposed/03_make_staff_accounts.sql`).
+5. New passwords (sign-up and password reset) are checked against known data
+   leaks with Have I Been Pwned's free Pwned Passwords service. Only the first
+   5 characters of the password's SHA-1 hash leave the browser. If the service
+   can't be reached within 4 seconds, the password is allowed. Supabase's own
+   leaked-password protection needs the Pro plan; this check runs in the
+   browser, so it guides normal users but can't stop someone who calls Supabase
+   directly. Tests: `cd client && npm test`.
 
 ## One-time Supabase setup (review before running)
 
