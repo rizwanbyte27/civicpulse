@@ -1,40 +1,138 @@
 import CivicMap from "./components/CivicMap";
+import ReportIssueForm from "./components/ReportIssueForm";
+import AuthScreen, { NewPasswordScreen } from "./auth/AuthScreen";
 import { useEffect, useState } from "react";
-import axios from "axios";
+import { api, errorMessage } from "./lib/api";
+import { supabase } from "./lib/supabase";
+import { uploadPhoto } from "./lib/uploadPhoto";
+import "./app-ui.css";
 
-const API = "http://localhost:5000/api";
+/* Finds the CivicPulse profile for the signed-in person, creating it on first login. */
+async function loadProfile(user) {
+  try {
+    const response = await api.get("/auth/me");
+    return response.data.profile;
+  } catch (error) {
+    if (error.response?.status !== 404 || !error.response?.data?.needs_profile) throw error;
+    const fallbackName = (user.email || "").split("@")[0];
+    const name = user.user_metadata?.name || (fallbackName.length >= 2 ? fallbackName : "Citizen");
+    const response = await api.post("/auth/profile", { name });
+    return response.data.profile;
+  }
+}
 
+/* Decides what to show: login, account setup, or the dashboard for the person's role. */
 function App() {
-  const path = window.location.pathname;
+  const [session, setSession] = useState(undefined);
+  const [profile, setProfile] = useState(null);
+  const [profileError, setProfileError] = useState("");
+  const [recovering, setRecovering] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
-  if (path === "/admin") {
-    return <AdminDashboard />;
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+      setSession(newSession);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const user = session?.user;
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (!userId) {
+      setProfile(null);
+      return undefined;
+    }
+    let cancelled = false;
+    setProfileError("");
+    loadProfile(user)
+      .then((loaded) => {
+        if (!cancelled) setProfile(loaded);
+      })
+      .catch((error) => {
+        if (!cancelled) setProfileError(errorMessage(error, "Your account couldn't be loaded."));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Only reload when a different person signs in, not on every token refresh.
+  }, [userId, attempt]);
+
+  const signOut = async () => {
+    await supabase.auth.signOut();
+    setProfile(null);
+  };
+
+  if (session === undefined) {
+    return <div className="cp-center-message">Loading CivicPulse…</div>;
   }
 
-  if (path === "/citizen") {
-    return <CitizenDashboard />;
+  if (recovering) {
+    return <NewPasswordScreen onDone={() => setRecovering(false)} />;
+  }
+
+  if (!session) {
+    return <AuthScreen />;
+  }
+
+  if (profileError) {
+    return (
+      <div className="cp-center-message">
+        <div>
+          <p>{profileError}</p>
+          <button className="cp-button" onClick={() => setAttempt((count) => count + 1)}>Try again</button>{" "}
+          <button className="cp-link" onClick={signOut}>Sign out</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return <div className="cp-center-message">Setting up your account…</div>;
   }
 
   return (
-  <>
-    <CivicMap />
-    <OfficerDashboard />
-  </>
-);
+    <>
+      <div className="cp-account-bar">
+        <span>
+          Signed in as <strong>{profile.name}</strong> · {profile.role}
+        </span>
+        <button onClick={signOut}>Sign out</button>
+      </div>
+
+      {profile.role === "officer" && (
+        <>
+          <CivicMap />
+          <OfficerDashboard profile={profile} />
+        </>
+      )}
+
+      {profile.role === "admin" && (
+        <>
+          <CivicMap />
+          <AdminDashboard profile={profile} />
+        </>
+      )}
+
+      {profile.role === "citizen" && <CitizenDashboard />}
+    </>
+  );
 }
 
 /* =========================================================
    OFFICER DASHBOARD
    ========================================================= */
 
-function OfficerDashboard() {
+function OfficerDashboard({ profile }) {
   const [issues, setIssues] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedIssue, setSelectedIssue] = useState(null);
   const [startingWork, setStartingWork] = useState(false);
   const [submittingResolution, setSubmittingResolution] = useState(false);
-
-  const officerId = "513c1a44-b96a-4943-8e32-a13dca5c0efb";
+  const [resolutionPhoto, setResolutionPhoto] = useState(null);
 
   useEffect(() => {
     fetchIssues();
@@ -43,10 +141,11 @@ function OfficerDashboard() {
   const fetchIssues = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/issues/officer/${officerId}`);
+      const response = await api.get("/issues/officer");
       setIssues(response.data.issues || []);
     } catch (error) {
       console.error("Failed to fetch issues:", error);
+      alert(errorMessage(error, "Failed to load your assigned issues"));
     } finally {
       setLoading(false);
     }
@@ -57,8 +156,8 @@ function OfficerDashboard() {
 
     try {
       setStartingWork(true);
-      const response = await axios.post(
-        `${API}/issues/${selectedIssue.id}/start-work`
+      const response = await api.post(
+        `/issues/${selectedIssue.id}/start-work`
       );
 
       if (response.data.status === "ok") {
@@ -72,7 +171,7 @@ function OfficerDashboard() {
       }
     } catch (error) {
       console.error("Failed to start work:", error);
-      alert(error.response?.data?.message || "Failed to start work");
+      alert(errorMessage(error, "Failed to start work"));
     } finally {
       setStartingWork(false);
     }
@@ -81,28 +180,42 @@ function OfficerDashboard() {
   const submitResolution = async () => {
     if (!selectedIssue || submittingResolution) return;
 
+    if (!resolutionPhoto) {
+      alert("Please add a photo of the fixed issue first.");
+      return;
+    }
+
     if (!navigator.geolocation) {
       alert("Geolocation is not supported by this browser.");
       return;
     }
 
+    let photoUrl;
     try {
       setSubmittingResolution(true);
+      photoUrl = await uploadPhoto(resolutionPhoto);
+    } catch (error) {
+      alert(error.message || "Photo upload failed");
+      setSubmittingResolution(false);
+      return;
+    }
 
+    try {
       navigator.geolocation.getCurrentPosition(
         async (position) => {
           try {
             const latitude = position.coords.latitude;
             const longitude = position.coords.longitude;
 
-            const response = await axios.post(
-              `${API}/issues/${selectedIssue.id}/submit-resolution`,
-              { latitude, longitude, photo_url: null }
+            const response = await api.post(
+              `/issues/${selectedIssue.id}/submit-resolution`,
+              { latitude, longitude, photo_url: photoUrl }
             );
 
             if (response.data.status === "ok") {
               const updatedIssue = response.data.issue;
               setSelectedIssue(updatedIssue);
+              setResolutionPhoto(null);
               setIssues((currentIssues) =>
                 currentIssues.map((issue) =>
                   issue.id === updatedIssue.id ? updatedIssue : issue
@@ -116,8 +229,7 @@ function OfficerDashboard() {
           } catch (error) {
             console.error("Failed to submit resolution:", error);
             alert(
-              error.response?.data?.message ||
-                "Failed to submit resolution"
+              errorMessage(error, "Failed to submit resolution")
             );
           } finally {
             setSubmittingResolution(false);
@@ -177,10 +289,10 @@ function OfficerDashboard() {
         </div>
 
         <div style={styles.officer}>
-          <div style={styles.avatar}>DE</div>
+          <div style={styles.avatar}>{initials(profile.name)}</div>
           <div>
-            <strong>Demo Electrical Officer</strong>
-            <p style={styles.small}>Electrical Department</p>
+            <strong>{profile.name}</strong>
+            <p style={styles.small}>{profile.department ? `${profile.department} Department` : "No department set"}</p>
           </div>
         </div>
       </header>
@@ -297,6 +409,22 @@ function OfficerDashboard() {
               )}
 
               {selectedIssue.status === "IN_PROGRESS" && (
+                <label className="cp-field" style={{ marginTop: 16 }}>
+                  <span>Photo of the fixed issue (required)</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    capture="environment"
+                    onChange={(event) => setResolutionPhoto(event.target.files?.[0] || null)}
+                  />
+                </label>
+              )}
+
+              {selectedIssue.photo_url && (
+                <img className="cp-evidence-photo" src={selectedIssue.photo_url} alt="Photo from the citizen's report" />
+              )}
+
+              {selectedIssue.status === "IN_PROGRESS" && (
                 <button
                   onClick={submitResolution}
                   disabled={submittingResolution}
@@ -307,7 +435,7 @@ function OfficerDashboard() {
                   }}
                 >
                   {submittingResolution
-                    ? "Getting GPS location..."
+                    ? "Uploading photo and getting GPS location..."
                     : "Submit GPS-Verified Resolution →"}
                 </button>
               )}
@@ -493,22 +621,34 @@ function CitizenDashboard() {
   const [resolution, setResolution] = useState(null);
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState(false);
-
-  const issueId = "1f322f6b-6212-4ca4-be9e-d1c9bb3ed3a4";
+  const [myIssues, setMyIssues] = useState([]);
+  const [selectedId, setSelectedId] = useState(null);
 
   useEffect(() => {
     fetchCitizenIssue();
   }, []);
 
-  const fetchCitizenIssue = async () => {
+  const fetchCitizenIssue = async (wantedId = selectedId) => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/issues/citizen/${issueId}`);
+      const list = await api.get("/issues/mine");
+      const issues = list.data.issues || [];
+      setMyIssues(issues);
+
+      const chosenId = issues.some((item) => item.id === wantedId) ? wantedId : issues[0]?.id;
+      setSelectedId(chosenId || null);
+      if (!chosenId) {
+        setIssue(null);
+        setResolution(null);
+        return;
+      }
+
+      const response = await api.get(`/issues/citizen/${chosenId}`);
       setIssue(response.data.issue || null);
       setResolution(response.data.resolution || null);
     } catch (error) {
       console.error("Failed to load citizen issue:", error);
-      alert(error.response?.data?.message || "Failed to load issue");
+      alert(errorMessage(error, "Failed to load issue"));
     } finally {
       setLoading(false);
     }
@@ -519,8 +659,8 @@ function CitizenDashboard() {
 
     try {
       setConfirming(true);
-      const response = await axios.post(
-        `${API}/issues/${issue.id}/confirm-resolution`,
+      const response = await api.post(
+        `/issues/${issue.id}/confirm-resolution`,
         { comment: "The issue has been resolved successfully." }
       );
 
@@ -530,7 +670,7 @@ function CitizenDashboard() {
       }
     } catch (error) {
       console.error("Failed to confirm resolution:", error);
-      alert(error.response?.data?.message || "Failed to confirm resolution");
+      alert(errorMessage(error, "Failed to confirm resolution"));
     } finally {
       setConfirming(false);
     }
@@ -541,7 +681,7 @@ function CitizenDashboard() {
 
     try {
       setConfirming(true);
-      const response = await axios.post(`${API}/issues/${issue.id}/close`);
+      const response = await api.post(`/issues/${issue.id}/close`);
 
       if (response.data.status === "ok") {
         setIssue(response.data.issue);
@@ -549,7 +689,7 @@ function CitizenDashboard() {
       }
     } catch (error) {
       console.error("Failed to close issue:", error);
-      alert(error.response?.data?.message || "Failed to close issue");
+      alert(errorMessage(error, "Failed to close issue"));
     } finally {
       setConfirming(false);
     }
@@ -613,10 +753,25 @@ function CitizenDashboard() {
             </p>
           </div>
 
-          <button onClick={fetchCitizenIssue} style={styles.refresh}>
+          <button onClick={() => fetchCitizenIssue()} style={styles.refresh}>
             ↻ Refresh
           </button>
         </div>
+
+        <ReportIssueForm onReported={(newIssue) => fetchCitizenIssue(newIssue.id)} />
+
+        {myIssues.length > 1 && (
+          <label className="cp-issue-picker">
+            <span>Showing:</span>
+            <select className="cp-select" value={selectedId || ""} onChange={(event) => fetchCitizenIssue(event.target.value)}>
+              {myIssues.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.issue_code} · {item.category} · {item.status.replaceAll("_", " ").toLowerCase()}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {loading ? (
           <div style={citizenStyles.loadingCard}>
@@ -627,8 +782,8 @@ function CitizenDashboard() {
         ) : !issue ? (
           <div style={styles.empty}>
             <div style={styles.emptyIcon}>✓</div>
-            <h3>Issue not found</h3>
-            <p>The requested civic issue could not be loaded.</p>
+            <h3>No issues reported yet</h3>
+            <p>Use "Report an issue" above. You can follow its progress here.</p>
           </div>
         ) : (
           <div style={citizenStyles.caseShell}>
@@ -734,6 +889,7 @@ function CitizenDashboard() {
               <div style={citizenStyles.evidenceCard}>
                 <span style={citizenStyles.eyebrow}>ORIGINAL REPORT</span>
                 <h3 style={citizenStyles.evidenceTitle}>Where you reported it</h3>
+                {issue.photo_url && <img className="cp-evidence-photo" src={issue.photo_url} alt="Your report photo" />}
                 <div style={citizenStyles.coordinateLarge}>
                   <span>📍</span>
                   <strong>{issue.latitude}, {issue.longitude}</strong>
@@ -754,6 +910,9 @@ function CitizenDashboard() {
                 >
                   <span style={citizenStyles.eyebrow}>RESOLUTION EVIDENCE</span>
                   <h3 style={citizenStyles.evidenceTitle}>Where the officer resolved it</h3>
+                  {resolution.photo_url && (
+                    <img className="cp-evidence-photo" src={resolution.photo_url} alt="Officer's photo of the fix" />
+                  )}
                   <div style={citizenStyles.coordinateLarge}>
                     <span>📍</span>
                     <strong>{resolution.latitude}, {resolution.longitude}</strong>
@@ -842,13 +1001,6 @@ function CitizenDashboard() {
           </div>
         )}
 
-        <div style={styles.navigationBox}>
-          <span>Other Views:</span>
-          <div style={styles.navigationActions}>
-            <button onClick={() => { window.location.href = "/"; }} style={styles.linkButton}>Officer →</button>
-            <button onClick={() => { window.location.href = "/admin"; }} style={styles.linkButton}>Admin →</button>
-          </div>
-        </div>
       </main>
     </div>
   );
@@ -858,10 +1010,12 @@ function CitizenDashboard() {
    ADMIN DASHBOARD
    ========================================================= */
 
-function AdminDashboard() {
+function AdminDashboard({ profile }) {
   const [queue, setQueue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [checkingId, setCheckingId] = useState(null);
+  const [unassigned, setUnassigned] = useState([]);
+  const [assigningId, setAssigningId] = useState(null);
 
   useEffect(() => {
     fetchVerificationQueue();
@@ -870,11 +1024,15 @@ function AdminDashboard() {
   const fetchVerificationQueue = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/issues/admin/verification`);
+      const [response, waiting] = await Promise.all([
+        api.get("/issues/admin/verification"),
+        api.get("/issues/admin/unassigned"),
+      ]);
       setQueue(response.data.resolutions || []);
+      setUnassigned(waiting.data.issues || []);
     } catch (error) {
       console.error("Failed to load verification queue:", error);
-      alert(error.response?.data?.message || "Failed to load verification queue");
+      alert(errorMessage(error, "Failed to load verification queue"));
     } finally {
       setLoading(false);
     }
@@ -885,7 +1043,7 @@ function AdminDashboard() {
 
     try {
       setCheckingId(issueId);
-      const response = await axios.post(`${API}/issues/${issueId}/verify-location`);
+      const response = await api.post(`/issues/${issueId}/verify-location`);
 
       if (response.data.status === "ok") {
         const result = response.data;
@@ -898,9 +1056,23 @@ function AdminDashboard() {
       }
     } catch (error) {
       console.error("Failed to verify location:", error);
-      alert(error.response?.data?.message || "Failed to verify location");
+      alert(errorMessage(error, "Failed to verify location"));
     } finally {
       setCheckingId(null);
+    }
+  };
+
+  const assignIssue = async (issueId) => {
+    if (assigningId) return;
+    try {
+      setAssigningId(issueId);
+      const response = await api.post(`/issues/${issueId}/assign`);
+      alert(`Assigned to ${response.data.assignment.officer_name}.`);
+      await fetchVerificationQueue();
+    } catch (error) {
+      alert(errorMessage(error, "Failed to assign an officer"));
+    } finally {
+      setAssigningId(null);
     }
   };
 
@@ -932,7 +1104,7 @@ function AdminDashboard() {
         <div style={styles.adminIdentity}>
           <div style={styles.adminIdentityIcon}>A</div>
           <div>
-            <strong>System Administrator</strong>
+            <strong>{profile.name}</strong>
             <p style={styles.small}>Verification workspace</p>
           </div>
         </div>
@@ -981,6 +1153,35 @@ function AdminDashboard() {
 
         <div style={styles.sectionHeaderRow}>
           <div>
+            <h2 style={{ margin: 0 }}>New issues to assign</h2>
+            <p style={styles.muted}>Each issue goes to the least busy officer in its department.</p>
+          </div>
+          <span style={styles.caseCount}>{unassigned.length} waiting</span>
+        </div>
+
+        <div className="cp-assign-list">
+          {unassigned.length === 0 ? (
+            <div className="cp-card cp-muted">No new issues are waiting for an officer.</div>
+          ) : (
+            unassigned.map((item) => (
+              <div key={item.id} className="cp-card cp-assign-row">
+                <div>
+                  <strong>{item.issue_code}</strong> · {item.category}
+                  <p>{item.description}</p>
+                  <small>
+                    {item.ward || "No ward"} · reported {new Date(item.created_at).toLocaleString()}
+                  </small>
+                </div>
+                <button className="cp-button" disabled={assigningId === item.id} onClick={() => assignIssue(item.id)}>
+                  {assigningId === item.id ? "Assigning…" : "Assign officer"}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div style={styles.sectionHeaderRow}>
+          <div>
             <h2 style={{ margin: 0 }}>Verification Queue</h2>
             <p style={styles.muted}>Review location evidence submitted by field officers.</p>
           </div>
@@ -1022,6 +1223,23 @@ function AdminDashboard() {
                     </div>
                     <div style={styles.priorityBadge}>{issue?.priority || "N/A"}</div>
                   </div>
+
+                  {(issue?.photo_url || resolution.photo_url) && (
+                    <div className="cp-photo-row">
+                      {issue?.photo_url && (
+                        <figure>
+                          <img className="cp-evidence-photo" src={issue.photo_url} alt="Citizen's report photo" />
+                          <figcaption>Reported by citizen</figcaption>
+                        </figure>
+                      )}
+                      {resolution.photo_url && (
+                        <figure>
+                          <img className="cp-evidence-photo" src={resolution.photo_url} alt="Officer's resolution photo" />
+                          <figcaption>Submitted by officer</figcaption>
+                        </figure>
+                      )}
+                    </div>
+                  )}
 
                   <div style={styles.locationComparison}>
                     <div style={styles.locationColumn}>
@@ -1091,20 +1309,18 @@ function AdminDashboard() {
           </div>
         )}
 
-        <div style={styles.navigationBox}>
-          <span>Continue the workflow:</span>
-          <div style={styles.navigationActions}>
-            <button onClick={() => { window.location.href = "/"; }} style={styles.linkButton}>
-              Officer Dashboard →
-            </button>
-            <button onClick={() => { window.location.href = "/citizen"; }} style={styles.linkButton}>
-              Citizen Dashboard →
-            </button>
-          </div>
-        </div>
       </main>
     </div>
   );
+}
+
+function initials(name) {
+  return (name || "?")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
 }
 
 /* =========================================================
