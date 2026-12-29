@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "../lib/supabase";
+import { checkLeakedPassword, leakedPasswordMessage } from "../lib/passwordCheck";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
@@ -48,6 +49,11 @@ export default function AuthScreen() {
         const { error: signInError } = await supabase.auth.signInWithPassword({ email, password: form.password });
         if (signInError) throw signInError;
       } else if (mode === "signup") {
+        const leak = await checkLeakedPassword(form.password);
+        if (leak.leaked) {
+          setError(leakedPasswordMessage(leak.count));
+          return;
+        }
         const { data, error: signUpError } = await supabase.auth.signUp({
           email,
           password: form.password,
@@ -139,6 +145,7 @@ export default function AuthScreen() {
 
         <p className="cp-auth-footnote">
           New accounts are citizen accounts. Officers and admins are set up by an administrator.
+          New passwords are checked against known data leaks. Your password never leaves this device.
         </p>
       </form>
     </div>
@@ -163,6 +170,12 @@ export function NewPasswordScreen({ onDone }) {
       return;
     }
     setBusy(true);
+    const leak = await checkLeakedPassword(password);
+    if (leak.leaked) {
+      setBusy(false);
+      setError(leakedPasswordMessage(leak.count));
+      return;
+    }
     const { error: updateError } = await supabase.auth.updateUser({ password });
     setBusy(false);
     if (updateError) {
