@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import axios from "axios";
+import { api } from "../lib/api";
 import {
   MapContainer,
   TileLayer,
@@ -10,7 +10,6 @@ import L from "leaflet";
 
 import "leaflet/dist/leaflet.css";
 
-const API = "http://localhost:5000/api";
 
 const DEFAULT_CENTER = [23.3441, 85.3096];
 
@@ -98,7 +97,7 @@ export default function CivicMap() {
     try {
       setLoading(true);
 
-      const response = await axios.get(`${API}/issues/map`);
+      const response = await api.get("/issues/map");
 
       if (response.data.status === "ok") {
         setIssues(response.data.issues || []);
